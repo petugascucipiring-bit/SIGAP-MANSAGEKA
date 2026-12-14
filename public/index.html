@@ -1,0 +1,1245 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SIGAP MANSAGEKA — Sistem Informasi Grade, Absensi &amp; Pembinaan Berjenjang</title>
+    <meta
+      name="description"
+      content="Sistem Informasi Grade, Absensi, dan Pembinaan Berjenjang Siswa MAN 1 Gunungkidul."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+      integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
+      crossorigin="anonymous"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+    />
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body>
+    <!-- HALAMAN AUTENTIKASI / AKTIVASI ADMIN PERTAMA -->
+    <div id="auth-screen" class="auth-shell d-none">
+      <div class="auth-grid">
+        <div class="auth-panel-form">
+          <div class="auth-form-inner">
+            <div class="d-flex align-items-center gap-3 mb-4">
+              <div class="emblem-frame d-none" id="auth-kemenag-wrap">
+                <img
+                  id="auth-logo-kemenag"
+                  src=""
+                  alt="Logo Kementerian Agama"
+                  class="emblem-img"
+                  referrerpolicy="no-referrer"
+                />
+              </div>
+              <div class="emblem-frame">
+                <img
+                  id="auth-logo-madrasah"
+                  src="/assets/images/mansageka_emblem_1796887533532.jpg"
+                  alt="Lambang MAN 1 Gunungkidul"
+                  class="emblem-img"
+                  referrerpolicy="no-referrer"
+                  onerror="this.style.display='none';this.nextElementSibling.classList.remove('d-none');"
+                />
+                <span class="emblem-fallback d-none"><i class="bi bi-mortarboard-fill"></i></span>
+              </div>
+              <div>
+                <div class="brand-wordmark">SIGAP MANSAGEKA</div>
+                <div class="brand-subtext">MAN 1 Gunungkidul · Daerah Istimewa Yogyakarta</div>
+              </div>
+            </div>
+
+            <div id="auth-alert" class="alert d-none py-2 px-3 small" role="alert"></div>
+
+            <!-- AKTIVASI ADMIN PERTAMA -->
+            <form id="form-bootstrap-admin" class="d-none" novalidate>
+              <h1 class="h4 fw-bold text-slate-900 mb-2">Aktivasi Akun Administrator Pertama</h1>
+              <p class="text-secondary small mb-4">
+                Belum ada akun pengelola di sistem. Buat akun Administrator utama untuk mengelola GTK multi-peran, kelas, siswa, absensi, nilai, dan pembinaan berjenjang.
+              </p>
+              <div class="mb-3">
+                <label for="boot-username" class="form-label small fw-semibold">NIP / Username Administrator</label>
+                <input type="text" id="boot-username" class="form-control" placeholder="Contoh: admin.mansageka" required minlength="3" />
+              </div>
+              <div class="mb-3">
+                <label for="boot-fullname" class="form-label small fw-semibold">Nama Lengkap &amp; Gelar</label>
+                <input type="text" id="boot-fullname" class="form-control" placeholder="Contoh: Drs. H. Ahmad Fauzi, M.Pd." required minlength="3" />
+              </div>
+              <div class="mb-4">
+                <label for="boot-password" class="form-label small fw-semibold">Kata Sandi (Minimal 8 Karakter)</label>
+                <input type="password" id="boot-password" class="form-control" placeholder="Masukkan kata sandi kuat" required minlength="8" />
+              </div>
+              <button type="submit" class="btn btn-emerald w-100 py-2 fw-semibold">
+                Aktifkan Sistem &amp; Masuk
+              </button>
+            </form>
+
+            <!-- LOGIN STANDAR -->
+            <form id="form-login" class="d-none" novalidate>
+              <h1 class="h4 fw-bold text-slate-900 mb-2">Masuk Portal SIGAP MANSAGEKA</h1>
+              <p class="text-secondary small mb-4">
+                Sistem Informasi Grade, Absensi dan Penanganan Berjenjang
+              </p>
+              <div class="mb-3">
+                <label for="login-username" class="form-label small fw-semibold">NIP / Username</label>
+                <input type="text" id="login-username" class="form-control" placeholder="Masukkan NIP atau username" autocomplete="username" required />
+              </div>
+              <div class="mb-4">
+                <label for="login-password" class="form-label small fw-semibold">Kata Sandi</label>
+                <input type="password" id="login-password" class="form-control" placeholder="Masukkan kata sandi" autocomplete="current-password" required />
+              </div>
+              <button type="submit" class="btn btn-emerald w-100 py-2 fw-semibold">
+                Masuk ke SIGAP MANSAGEKA
+              </button>
+            </form>
+
+            <div class="mt-4 pt-3 border-top text-secondary small d-flex justify-content-between align-items-center">
+              <span>MAN 1 Gunungkidul</span>
+              <span id="auth-db-mode" class="font-mono">Memeriksa koneksi...</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="auth-panel-visual d-none d-lg-block">
+          <img
+            src="/assets/images/mansageka_campus_1796887534079.jpg"
+            alt="Kampus MAN 1 Gunungkidul"
+            class="auth-campus-img"
+            referrerpolicy="no-referrer"
+            onerror="this.style.display='none';"
+          />
+          <div class="auth-visual-scrim">
+            <div class="auth-visual-caption">
+              <div class="small text-white-50 mb-1">Kementerian Agama Kabupaten Gunungkidul</div>
+              <h2 class="h4 fw-bold text-white mb-2">
+                Sistem Informasi Grade, Absensi, dan Pembinaan Berjenjang
+              </h2>
+              <p class="small text-white-50 mb-0">
+                Terintegrasi untuk Wali Kelas, Guru Mata Pelajaran, Guru BK, Kepala Madrasah, dan Administrator dengan Berita Acara digital dan ekspor resmi.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- WORKSPACE UTAMA -->
+    <div id="app-shell" class="workspace-shell d-none" data-layout="classic">
+      <aside class="sidebar-desktop d-none d-lg-flex flex-column no-print" aria-label="Navigasi Utama">
+        <div class="sidebar-brand">
+          <div class="d-flex align-items-center gap-2 sidebar-brand-row">
+            <div class="emblem-frame-sm">
+              <img id="sidebar-logo-madrasah" src="/assets/images/mansageka_emblem_1796887533532.jpg" alt="MAN 1 Gunungkidul" class="emblem-img" referrerpolicy="no-referrer" onerror="this.style.display='none';" />
+            </div>
+            <div class="text-truncate sidebar-brand-text">
+              <div class="fw-bold text-white text-nowrap" style="font-size: 0.95rem;">SIGAP MANSAGEKA</div>
+              <div class="text-white-50 text-nowrap" style="font-size: 0.72rem;" id="sidebar-school-name">MAN 1 Gunungkidul</div>
+            </div>
+          </div>
+        </div>
+
+        <nav class="sidebar-nav flex-grow-1" id="desktop-nav">
+          <button type="button" class="nav-item-btn active" data-view="dashboard" title="Beranda Eksekutif">
+            <i class="bi bi-grid-1x2"></i>
+            <span class="nav-label">Beranda Eksekutif</span>
+          </button>
+          <button type="button" class="nav-item-btn" data-view="attendance" title="Absensi & Rekap">
+            <i class="bi bi-calendar2-check"></i>
+            <span class="nav-label">Absensi &amp; Rekap</span>
+          </button>
+          <button type="button" class="nav-item-btn" data-view="grades" title="Entry Nilai Mapel">
+            <i class="bi bi-journal-check"></i>
+            <span class="nav-label">Entry Nilai Mapel</span>
+          </button>
+          <button type="button" class="nav-item-btn" data-view="coaching" title="Pembinaan Berjenjang">
+            <i class="bi bi-diagram-3"></i>
+            <span class="nav-label">Pembinaan Berjenjang</span>
+          </button>
+          <button type="button" class="nav-item-btn d-none" data-view="journal" title="Jurnal Harian Guru">
+            <i class="bi bi-journal-richtext"></i>
+            <span class="nav-label">Jurnal Harian Guru</span>
+          </button>
+          <div class="nav-admin-group d-none" id="desktop-admin-group">
+            <button type="button" class="nav-item-btn is-expanded" data-view="master" id="desktop-admin-toggle" aria-expanded="true" title="Panel Administrasi">
+              <i class="bi bi-sliders"></i>
+              <span class="nav-label">Panel Administrasi</span>
+              <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+            </button>
+            <div class="nav-submenu" id="desktop-admin-subnav">
+              <div class="nav-submenu-heading d-none">Panel Administrasi</div>
+              <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="students" title="Siswa">
+                <i class="bi bi-person-lines-fill"></i>
+                <span>Siswa</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="promotions" title="Kenaikan & Alumni">
+                <i class="bi bi-mortarboard"></i>
+                <span>Kenaikan &amp; Alumni</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="users" title="User & Multi-Role">
+                <i class="bi bi-people"></i>
+                <span>User &amp; Multi-Role</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="classes" title="Kelas">
+                <i class="bi bi-building"></i>
+                <span>Kelas</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="schedules" title="Mapel & Jadwal">
+                <i class="bi bi-calendar-week"></i>
+                <span>Mapel &amp; Jadwal</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="bk" title="Katalog BK">
+                <i class="bi bi-journal-text"></i>
+                <span>Katalog BK</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="journal-categories" title="Jenis Kegiatan Jurnal">
+                <i class="bi bi-list-check"></i>
+                <span>Jenis Kegiatan Jurnal</span>
+              </button>
+            </div>
+          </div>
+          <div class="nav-admin-group d-none" id="desktop-recap-group">
+            <button type="button" class="nav-item-btn is-expanded" id="desktop-recap-toggle" aria-expanded="true" title="Rekap &amp; Cetak">
+              <i class="bi bi-printer"></i>
+              <span class="nav-label">Rekap &amp; Cetak</span>
+              <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+            </button>
+            <div class="nav-submenu" id="desktop-recap-subnav">
+              <div class="nav-submenu-heading d-none">Rekap &amp; Cetak</div>
+              <button type="button" class="nav-subitem-btn" data-recap-view="attendance" title="Rekap Absensi">
+                <i class="bi bi-calendar2-check"></i>
+                <span>Rekap Absensi</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-recap-view="grades" title="Rekap Nilai">
+                <i class="bi bi-journal-check"></i>
+                <span>Rekap Nilai</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-recap-view="coaching" title="Rekap Pembinaan">
+                <i class="bi bi-diagram-3"></i>
+                <span>Rekap Pembinaan</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-recap-view="journal" title="Rekap Jurnal Harian">
+                <i class="bi bi-journal-richtext"></i>
+                <span>Rekap Jurnal Harian</span>
+              </button>
+            </div>
+          </div>
+          <button type="button" class="nav-item-btn d-none" data-view="settings" title="Pengaturan">
+            <i class="bi bi-gear"></i>
+            <span class="nav-label">Pengaturan</span>
+          </button>
+          <button type="button" class="nav-item-btn d-none" data-view="admin-profile" title="Profil Administrator">
+            <i class="bi bi-person-badge"></i>
+            <span class="nav-label">Profil Administrator</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-user-meta">
+            <div class="small text-white fw-semibold text-truncate" id="sidebar-user-name">-</div>
+            <div class="text-white-50 text-truncate" style="font-size: 0.74rem;" id="sidebar-user-role">-</div>
+          </div>
+          <button type="button" id="btn-logout-desktop" class="btn btn-sm btn-outline-light w-100 mt-3 sidebar-logout-btn" title="Keluar Sesi">
+            <i class="bi bi-box-arrow-right"></i> <span class="sidebar-logout-label ms-1">Keluar Sesi</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- MOBILE NAV -->
+      <div class="offcanvas offcanvas-start bg-slate-dark text-white no-print" tabindex="-1" id="mobileNavCanvas">
+        <div class="offcanvas-header border-bottom border-secondary border-opacity-25">
+          <span class="fw-bold">SIGAP MANSAGEKA</span>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Tutup"></button>
+        </div>
+        <div class="offcanvas-body d-flex flex-column p-3">
+          <nav class="sidebar-nav flex-grow-1 p-0" id="mobile-nav">
+            <button type="button" class="nav-item-btn active" data-view="dashboard" data-bs-dismiss="offcanvas">
+              <i class="bi bi-grid-1x2"></i><span>Beranda Eksekutif</span>
+            </button>
+            <button type="button" class="nav-item-btn" data-view="attendance" data-bs-dismiss="offcanvas">
+              <i class="bi bi-calendar2-check"></i><span>Absensi &amp; Rekap</span>
+            </button>
+            <button type="button" class="nav-item-btn" data-view="grades" data-bs-dismiss="offcanvas">
+              <i class="bi bi-journal-check"></i><span>Entry Nilai Mapel</span>
+            </button>
+            <button type="button" class="nav-item-btn" data-view="coaching" data-bs-dismiss="offcanvas">
+              <i class="bi bi-diagram-3"></i><span>Pembinaan Berjenjang</span>
+            </button>
+            <button type="button" class="nav-item-btn d-none" data-view="journal" data-bs-dismiss="offcanvas">
+              <i class="bi bi-journal-richtext"></i><span>Jurnal Harian Guru</span>
+            </button>
+            <div class="nav-admin-group d-none" id="mobile-admin-group">
+              <button type="button" class="nav-item-btn is-expanded" data-view="master" id="mobile-admin-toggle" aria-expanded="true">
+                <i class="bi bi-sliders"></i>
+                <span>Panel Administrasi</span>
+                <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+              </button>
+              <div class="nav-submenu" id="mobile-admin-subnav">
+                <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="students" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-person-lines-fill"></i><span>Siswa</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="promotions" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-mortarboard"></i><span>Kenaikan &amp; Alumni</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="users" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-people"></i><span>User &amp; Multi-Role</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="classes" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-building"></i><span>Kelas</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="schedules" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-calendar-week"></i><span>Mapel &amp; Jadwal</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="bk" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-journal-text"></i><span>Katalog BK</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-view="master" data-mtab="journal-categories" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-list-check"></i><span>Jenis Kegiatan Jurnal</span>
+                </button>
+              </div>
+            </div>
+            <div class="nav-admin-group d-none" id="mobile-recap-group">
+              <button type="button" class="nav-item-btn is-expanded" id="mobile-recap-toggle" aria-expanded="true">
+                <i class="bi bi-printer"></i>
+                <span>Rekap &amp; Cetak</span>
+                <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+              </button>
+              <div class="nav-submenu" id="mobile-recap-subnav">
+                <button type="button" class="nav-subitem-btn" data-recap-view="attendance" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-calendar2-check"></i><span>Rekap Absensi</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-recap-view="grades" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-journal-check"></i><span>Rekap Nilai</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-recap-view="coaching" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-diagram-3"></i><span>Rekap Pembinaan</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-recap-view="journal" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-journal-richtext"></i><span>Rekap Jurnal Harian</span>
+                </button>
+              </div>
+            </div>
+            <button type="button" class="nav-item-btn d-none" data-view="settings" data-bs-dismiss="offcanvas">
+              <i class="bi bi-gear"></i><span>Pengaturan</span>
+            </button>
+            <button type="button" class="nav-item-btn d-none" data-view="admin-profile" data-bs-dismiss="offcanvas">
+              <i class="bi bi-person-badge"></i><span>Profil Administrator</span>
+            </button>
+          </nav>
+          <div class="pt-3 border-top border-secondary border-opacity-25 mt-3">
+            <button type="button" id="btn-logout-mobile" class="btn btn-sm btn-outline-light w-100">
+              <i class="bi bi-box-arrow-right me-1"></i> Keluar Sesi
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="workspace-main">
+        <header class="topbar no-print">
+          <div class="d-flex align-items-center gap-3 min-w-0">
+            <button
+              class="btn btn-sm btn-outline-secondary d-lg-none flex-shrink-0"
+              type="button"
+              data-bs-toggle="offcanvas"
+              data-bs-target="#mobileNavCanvas"
+              aria-label="Menu"
+            >
+              <i class="bi bi-list"></i>
+            </button>
+            <div class="top-brand-inline align-items-center gap-2 flex-shrink-0" id="top-brand-inline">
+              <div class="emblem-frame-sm">
+                <img id="topbar-logo-madrasah" src="/assets/images/mansageka_emblem_1796887533532.jpg" alt="MAN 1 Gunungkidul" class="emblem-img" referrerpolicy="no-referrer" onerror="this.style.display='none';" />
+              </div>
+              <div class="top-brand-copy">
+                <div class="top-brand-title">SIGAP MANSAGEKA</div>
+                <div class="top-brand-sub" id="topbar-school-name">MAN 1 Gunungkidul</div>
+              </div>
+              <span class="top-brand-divider" aria-hidden="true"></span>
+            </div>
+            <div class="min-w-0">
+              <div class="topbar-breadcrumb text-truncate" id="topbar-title">Beranda Eksekutif</div>
+            </div>
+          </div>
+
+          <div class="d-flex align-items-center gap-2 gap-md-3 flex-shrink-0">
+            <button
+              type="button"
+              class="btn btn-sm admin-guide-btn d-none align-items-center gap-2 text-nowrap"
+              id="btn-admin-guide"
+              title="Panduan Administrator Sistem"
+            >
+              <i class="bi bi-journal-bookmark"></i>
+              <span class="d-none d-xl-inline">Panduan Admin</span>
+            </button>
+
+            <button
+              type="button"
+              class="btn btn-sm admin-guide-btn d-none align-items-center gap-2 text-nowrap"
+              id="btn-user-guide"
+              title="Panduan Pengguna (Guru Mapel, Wali Kelas, Guru BK &amp; Kepala Madrasah)"
+            >
+              <i class="bi bi-book"></i>
+              <span class="d-none d-xl-inline">Panduan Pengguna</span>
+            </button>
+
+            <div class="dropdown theme-switcher-dropdown">
+              <button
+                type="button"
+                class="btn btn-sm theme-switcher-btn d-inline-flex align-items-center gap-2 text-nowrap"
+                id="btn-theme-menu"
+                data-bs-toggle="dropdown"
+                data-bs-auto-close="outside"
+                aria-expanded="false"
+                title="Mode Kecerahan &amp; Dynamic Color"
+              >
+                <span class="theme-btn-swatch" id="theme-menu-swatch" aria-hidden="true"></span>
+                <i class="bi bi-circle-half" id="theme-menu-icon"></i>
+                <span class="d-none d-md-inline" id="current-theme-label">Mode</span>
+                <i class="bi bi-chevron-down layout-chevron"></i>
+              </button>
+              <div class="dropdown-menu dropdown-menu-end theme-dropdown-menu" aria-labelledby="btn-theme-menu">
+                <div class="layout-dropdown-header">Kecerahan Tampilan</div>
+                <button type="button" class="dropdown-item mode-option-btn" data-brightness-option="auto">
+                  <span class="layout-option-icon"><i class="bi bi-circle-half"></i></span>
+                  <span class="layout-option-text">
+                    <span class="layout-option-title">Auto / System Default</span>
+                    <span class="layout-option-desc">Ikuti pengaturan sistem perangkat</span>
+                  </span>
+                  <i class="bi bi-check2 layout-option-check"></i>
+                </button>
+                <button type="button" class="dropdown-item mode-option-btn" data-brightness-option="light">
+                  <span class="layout-option-icon"><i class="bi bi-sun"></i></span>
+                  <span class="layout-option-text">
+                    <span class="layout-option-title">Light Mode</span>
+                    <span class="layout-option-desc">Tampilan terang bersih &amp; tegas</span>
+                  </span>
+                  <i class="bi bi-check2 layout-option-check"></i>
+                </button>
+                <button type="button" class="dropdown-item mode-option-btn" data-brightness-option="dark">
+                  <span class="layout-option-icon"><i class="bi bi-moon-stars"></i></span>
+                  <span class="layout-option-text">
+                    <span class="layout-option-title">Dark Mode</span>
+                    <span class="layout-option-desc">Tampilan gelap hemat silau</span>
+                  </span>
+                  <i class="bi bi-check2 layout-option-check"></i>
+                </button>
+
+                <div class="dropdown-divider my-2"></div>
+                <div class="layout-dropdown-header">Dynamic Color</div>
+                <div class="theme-color-grid">
+                  <button type="button" class="dropdown-item color-option-btn" data-color-option="auto">
+                    <span class="color-swatch swatch-auto" aria-hidden="true"></span>
+                    <span class="color-option-name">Otomatis</span>
+                    <i class="bi bi-check2 color-option-check"></i>
+                  </button>
+                  <button type="button" class="dropdown-item color-option-btn" data-color-option="zamrud">
+                    <span class="color-swatch swatch-zamrud" aria-hidden="true"></span>
+                    <span class="color-option-name">Zamrud Madrasah</span>
+                    <i class="bi bi-check2 color-option-check"></i>
+                  </button>
+                  <button type="button" class="dropdown-item color-option-btn" data-color-option="teal">
+                    <span class="color-swatch swatch-teal" aria-hidden="true"></span>
+                    <span class="color-option-name">Teal Samudra</span>
+                    <i class="bi bi-check2 color-option-check"></i>
+                  </button>
+                  <button type="button" class="dropdown-item color-option-btn" data-color-option="safir">
+                    <span class="color-swatch swatch-safir" aria-hidden="true"></span>
+                    <span class="color-option-name">Safir Cerah</span>
+                    <i class="bi bi-check2 color-option-check"></i>
+                  </button>
+                  <button type="button" class="dropdown-item color-option-btn" data-color-option="indigo">
+                    <span class="color-swatch swatch-indigo" aria-hidden="true"></span>
+                    <span class="color-option-name">Indigo Senja</span>
+                    <i class="bi bi-check2 color-option-check"></i>
+                  </button>
+                  <button type="button" class="dropdown-item color-option-btn" data-color-option="malam-safir">
+                    <span class="color-swatch swatch-malam-safir" aria-hidden="true"></span>
+                    <span class="color-option-name">Malam Safir</span>
+                    <i class="bi bi-check2 color-option-check"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="dropdown layout-switcher-dropdown">
+              <button
+                type="button"
+                class="btn btn-sm layout-switcher-btn d-inline-flex align-items-center gap-2 text-nowrap"
+                id="btn-layout-menu"
+                data-bs-toggle="dropdown"
+                aria-expanded="false"
+                title="Pilih Tata Letak Workspace"
+              >
+                <i class="bi bi-layout-sidebar-inset" id="layout-menu-icon"></i>
+                <span class="d-none d-md-inline" id="current-layout-label">Layout Klasik</span>
+                <i class="bi bi-chevron-down layout-chevron"></i>
+              </button>
+              <div class="dropdown-menu dropdown-menu-end layout-dropdown-menu" aria-labelledby="btn-layout-menu">
+                <div class="layout-dropdown-header">Pilihan Layout</div>
+                <button type="button" class="dropdown-item layout-option-btn" data-layout-option="classic">
+                  <span class="layout-option-icon"><i class="bi bi-layout-sidebar"></i></span>
+                  <span class="layout-option-text">
+                    <span class="layout-option-title">Layout Klasik</span>
+                    <span class="layout-option-desc">Sidebar kiri penuh &amp; header standar</span>
+                  </span>
+                  <i class="bi bi-check2 layout-option-check"></i>
+                </button>
+                <button type="button" class="dropdown-item layout-option-btn" data-layout-option="topnav">
+                  <span class="layout-option-icon"><i class="bi bi-window-dock"></i></span>
+                  <span class="layout-option-text">
+                    <span class="layout-option-title">Navigasi Atas</span>
+                    <span class="layout-option-desc">Menu horizontal di header, area kerja lebar</span>
+                  </span>
+                  <i class="bi bi-check2 layout-option-check"></i>
+                </button>
+                <button type="button" class="dropdown-item layout-option-btn" data-layout-option="rail">
+                  <span class="layout-option-icon"><i class="bi bi-layout-sidebar-inset"></i></span>
+                  <span class="layout-option-text">
+                    <span class="layout-option-title">Rail Fokus</span>
+                    <span class="layout-option-desc">Sidebar ikon ringkas untuk fokus konten</span>
+                  </span>
+                  <i class="bi bi-check2 layout-option-check"></i>
+                </button>
+                <button type="button" class="dropdown-item layout-option-btn" data-layout-option="portal">
+                  <span class="layout-option-icon"><i class="bi bi-columns-gap"></i></span>
+                  <span class="layout-option-text">
+                    <span class="layout-option-title">Portal Eksklusif</span>
+                    <span class="layout-option-desc">Header eksekutif &amp; konten terpusat</span>
+                  </span>
+                  <i class="bi bi-check2 layout-option-check"></i>
+                </button>
+              </div>
+            </div>
+
+            <div class="d-none d-md-block text-end topbar-user-block">
+              <div class="small fw-semibold text-slate-900 text-nowrap topbar-user-name-el" id="topbar-user-name">-</div>
+              <div class="text-secondary text-nowrap topbar-user-meta-el" style="font-size: 0.75rem;" id="topbar-meta">-</div>
+            </div>
+            <button type="button" id="btn-primary-context" class="btn btn-emerald btn-sm px-3 py-2 text-nowrap">
+              <i class="bi bi-plus-lg me-1"></i> <span id="btn-primary-context-label">Catat Pelanggaran</span>
+            </button>
+            <button
+              type="button"
+              id="btn-logout-topbar"
+              class="btn btn-sm topbar-logout-btn text-nowrap"
+              title="Keluar Sesi"
+              aria-label="Keluar Sesi"
+            >
+              <i class="bi bi-box-arrow-right"></i>
+            </button>
+          </div>
+        </header>
+
+        <nav class="top-layout-nav no-print" id="top-layout-nav" aria-label="Navigasi Horizontal">
+          <div class="top-layout-nav-inner">
+            <button type="button" class="nav-item-btn active" data-view="dashboard">
+              <i class="bi bi-grid-1x2"></i>
+              <span>Beranda Eksekutif</span>
+            </button>
+            <button type="button" class="nav-item-btn" data-view="attendance">
+              <i class="bi bi-calendar2-check"></i>
+              <span>Absensi &amp; Rekap</span>
+            </button>
+            <button type="button" class="nav-item-btn" data-view="grades">
+              <i class="bi bi-journal-check"></i>
+              <span>Entry Nilai Mapel</span>
+            </button>
+            <button type="button" class="nav-item-btn" data-view="coaching">
+              <i class="bi bi-diagram-3"></i>
+              <span>Pembinaan Berjenjang</span>
+            </button>
+            <button type="button" class="nav-item-btn d-none" data-view="journal">
+              <i class="bi bi-journal-richtext"></i>
+              <span>Jurnal Harian Guru</span>
+            </button>
+            <div class="dropdown d-none" id="top-admin-group">
+              <button
+                type="button"
+                class="nav-item-btn dropdown-toggle"
+                id="top-admin-toggle"
+                data-bs-toggle="dropdown"
+                aria-expanded="false"
+              >
+                <i class="bi bi-sliders"></i>
+                <span>Panel Administrasi</span>
+              </button>
+              <ul class="dropdown-menu top-admin-dropdown-menu" aria-labelledby="top-admin-toggle">
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-view="master" data-mtab="students">
+                    <i class="bi bi-person-lines-fill"></i>
+                    <span>Siswa</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-view="master" data-mtab="promotions">
+                    <i class="bi bi-mortarboard"></i>
+                    <span>Kenaikan &amp; Alumni</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-view="master" data-mtab="users">
+                    <i class="bi bi-people"></i>
+                    <span>User &amp; Multi-Role</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-view="master" data-mtab="classes">
+                    <i class="bi bi-building"></i>
+                    <span>Kelas</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-view="master" data-mtab="schedules">
+                    <i class="bi bi-calendar-week"></i>
+                    <span>Mapel &amp; Jadwal</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-view="master" data-mtab="bk">
+                    <i class="bi bi-journal-text"></i>
+                    <span>Katalog BK</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-view="master" data-mtab="journal-categories">
+                    <i class="bi bi-list-check"></i>
+                    <span>Jenis Kegiatan Jurnal</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+            <div class="dropdown d-none" id="top-recap-group">
+              <button
+                type="button"
+                class="nav-item-btn dropdown-toggle"
+                id="top-recap-toggle"
+                data-bs-toggle="dropdown"
+                aria-expanded="false"
+              >
+                <i class="bi bi-printer"></i>
+                <span>Rekap &amp; Cetak</span>
+              </button>
+              <ul class="dropdown-menu top-admin-dropdown-menu" aria-labelledby="top-recap-toggle">
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-recap-view="attendance">
+                    <i class="bi bi-calendar2-check"></i>
+                    <span>Rekap Absensi</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-recap-view="grades">
+                    <i class="bi bi-journal-check"></i>
+                    <span>Rekap Nilai</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-recap-view="coaching">
+                    <i class="bi bi-diagram-3"></i>
+                    <span>Rekap Pembinaan</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-recap-view="journal">
+                    <i class="bi bi-journal-richtext"></i>
+                    <span>Rekap Jurnal Harian</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+            <button type="button" class="nav-item-btn d-none" data-view="settings">
+              <i class="bi bi-gear"></i>
+              <span>Pengaturan</span>
+            </button>
+            <button type="button" class="nav-item-btn d-none" data-view="admin-profile">
+              <i class="bi bi-person-badge"></i>
+              <span>Profil Administrator</span>
+            </button>
+          </div>
+        </nav>
+
+        <main class="workspace-content" id="view-container"></main>
+      </div>
+    </div>
+
+    <div class="toast-container position-fixed bottom-0 end-0 p-3 no-print" id="toast-container"></div>
+
+    <!-- MODAL: CATAT PELANGGARAN -->
+    <div class="modal fade" id="modalNewViolation" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold">Catat Pelanggaran Siswa</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <form id="form-new-violation">
+            <div class="modal-body">
+              <div class="mb-3">
+                <label class="form-label small fw-semibold" for="nv-class">Kelas</label>
+                <select id="nv-class" class="form-select"></select>
+              </div>
+              <div class="mb-3">
+                <label class="form-label small fw-semibold" for="nv-student">Siswa</label>
+                <select id="nv-student" class="form-select" required></select>
+              </div>
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Tingkat Pelanggaran</label>
+                  <select id="nv-severity" class="form-select" required>
+                    <option value="RINGAN">Ringan</option>
+                    <option value="SEDANG">Sedang</option>
+                    <option value="BERAT">Berat</option>
+                  </select>
+                </div>
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Tanggal Kejadian</label>
+                  <input type="date" id="nv-date" class="form-control font-mono" required />
+                </div>
+              </div>
+              <div class="mb-3">
+                <label class="form-label small fw-semibold">Referensi Katalog BK (Opsional)</label>
+                <select id="nv-catalog" class="form-select"></select>
+              </div>
+              <div class="mb-3">
+                <label class="form-label small fw-semibold">Kriteria Pelanggaran (Manual)</label>
+                <input type="text" id="nv-criteria" class="form-control" required minlength="3" placeholder="Tuliskan kriteria pelanggaran secara spesifik" />
+              </div>
+              <div class="mb-0">
+                <label class="form-label small fw-semibold">Kronologi / Keterangan Tambahan</label>
+                <textarea id="nv-desc" class="form-control" rows="2"></textarea>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Batal</button>
+              <button type="submit" class="btn btn-emerald">Simpan Kasus Pelanggaran</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: TANGANI KASUS & BUAT BERITA ACARA -->
+    <div class="modal fade" id="modalHandleCase" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold">Penanganan Pembinaan &amp; Berita Acara</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <form id="form-handle-case">
+            <input type="hidden" id="hc-id" />
+            <input type="hidden" id="hc-stage" />
+            <div class="modal-body">
+              <div class="surface-muted p-3 rounded mb-3">
+                <div class="fw-bold text-slate-900" id="hc-header">-</div>
+                <div class="small text-secondary mt-1" id="hc-sub">-</div>
+              </div>
+              <div id="hc-escalation-hint" class="alert alert-info py-2 px-3 small mb-3 d-none"></div>
+
+              <div class="row g-3 mb-3">
+                <div class="col-md-6" id="hc-action-wrap">
+                  <label class="form-label small fw-semibold">Tindakan Tahap Ini</label>
+                  <select id="hc-action" class="form-select">
+                    <option value="TANGANI">Catat Penanganan (Otomatis eskalasi jika ke-3)</option>
+                    <option value="ESKALASI">Alihkan / Eskalasi ke Tahap Berikutnya</option>
+                    <option value="SELESAI">Nyatakan Selesai &amp; Membaik</option>
+                  </select>
+                </div>
+                <div class="col-md-6 d-none" id="hc-decision-wrap">
+                  <label class="form-label small fw-semibold">Keputusan Akhir Kepala Madrasah</label>
+                  <select id="hc-decision" class="form-select">
+                    <option value="PEMBINAAN_LANJUT">Pembinaan Lanjut</option>
+                    <option value="SKORSING">Skorsing</option>
+                    <option value="PENGEMBALIAN_SEMENTARA">Pengembalian Sementara ke Orang Tua</option>
+                    <option value="MUTASI">Mutasi / Pindah Sekolah</option>
+                    <option value="DIKELUARKAN">Dikeluarkan dari Madrasah</option>
+                  </select>
+                </div>
+                <div class="col-md-6 d-flex align-items-end">
+                  <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" id="hc-parent-present" />
+                    <label class="form-check-label small fw-medium" for="hc-parent-present">
+                      Orang Tua / Wali Siswa Hadir dalam Penanganan
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mb-3">
+                <label class="form-label small fw-semibold">Uraian Hasil Penanganan (Isi Berita Acara)</label>
+                <textarea id="hc-summary" class="form-control" rows="2" required minlength="5" placeholder="Tuliskan uraian pembinaan atau hasil konseling..."></textarea>
+              </div>
+              <div class="row g-2 mb-3">
+                <div class="col-md-6">
+                  <label class="form-label small fw-semibold">Rencana Tindak Lanjut</label>
+                  <input type="text" id="hc-plan" class="form-control" placeholder="Langkah pemantauan berikutnya" />
+                </div>
+                <div class="col-md-6">
+                  <label class="form-label small fw-semibold">Komitmen Siswa</label>
+                  <input type="text" id="hc-commitment" class="form-control" placeholder="Janji / komitmen perbaikan siswa" />
+                </div>
+              </div>
+
+              <div class="small fw-semibold mb-2">Berita Acara Penanganan Sebelumnya</div>
+              <div id="hc-minutes-list" class="small text-secondary">Belum ada berita acara.</div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Tutup</button>
+              <button type="submit" class="btn btn-emerald">Simpan Penanganan &amp; Terbitkan Berita Acara</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: TAMBAH CATATAN POSITIF -->
+    <div class="modal fade" id="modalPositive" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold">Tambah Catatan Positif Siswa</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <form id="form-positive">
+            <div class="modal-body">
+              <div class="mb-3">
+                <label class="form-label small fw-semibold" for="pos-class">Kelas</label>
+                <select id="pos-class" class="form-select"></select>
+              </div>
+              <div class="mb-3">
+                <label class="form-label small fw-semibold" for="pos-student">Siswa</label>
+                <select id="pos-student" class="form-select" required></select>
+              </div>
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Aspek Catatan Positif</label>
+                  <select id="pos-aspect" class="form-select" required>
+                    <option value="SOSIAL">Sosial</option>
+                    <option value="ORGANISASI">Organisasi</option>
+                    <option value="KERAJINAN">Kerajinan</option>
+                    <option value="KETERTIBAN">Ketertiban</option>
+                  </select>
+                </div>
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Tanggal</label>
+                  <input type="date" id="pos-date" class="form-control font-mono" required />
+                </div>
+              </div>
+              <div class="mb-3">
+                <label class="form-label small fw-semibold">Referensi Katalog Positif (Opsional)</label>
+                <select id="pos-catalog" class="form-select"></select>
+              </div>
+              <div class="mb-3">
+                <label class="form-label small fw-semibold">Kriteria Positif (Manual)</label>
+                <input type="text" id="pos-criteria" class="form-control" required minlength="3" placeholder="Contoh: Menjadi imam shalat dzuhur dan menjaga ketertiban kelas" />
+              </div>
+              <div class="mb-0">
+                <label class="form-label small fw-semibold">Keterangan</label>
+                <textarea id="pos-desc" class="form-control" rows="2"></textarea>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Batal</button>
+              <button type="submit" class="btn btn-emerald">Simpan Catatan Positif</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: TAMBAH PRESTASI (KHUSUS WALI KELAS) -->
+    <div class="modal fade" id="modalAchievement" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold">Catat Prestasi Siswa (Wali Kelas)</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <form id="form-achievement">
+            <div class="modal-body">
+              <div class="mb-3">
+                <label class="form-label small fw-semibold">Siswa</label>
+                <select id="ach-student" class="form-select" required></select>
+              </div>
+              <div class="mb-3">
+                <label class="form-label small fw-semibold">Nama Kejuaraan / Kompetisi / Prestasi</label>
+                <input type="text" id="ach-title" class="form-control" required minlength="3" placeholder="Contoh: KSM Fisika Terintegrasi" />
+              </div>
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Tingkat</label>
+                  <select id="ach-level" class="form-select" required>
+                    <option value="SEKOLAH">Sekolah</option>
+                    <option value="KECAMATAN">Kecamatan</option>
+                    <option value="KABUPATEN">Kabupaten</option>
+                    <option value="PROVINSI">Provinsi</option>
+                    <option value="NASIONAL">Nasional</option>
+                    <option value="INTERNASIONAL">Internasional</option>
+                  </select>
+                </div>
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Peringkat / Capaian</label>
+                  <input type="text" id="ach-rank" class="form-control" required placeholder="Juara 1 / Medali Emas" />
+                </div>
+              </div>
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Penyelenggara</label>
+                  <input type="text" id="ach-organizer" class="form-control" placeholder="Kemenag / Kemendikbud" />
+                </div>
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Tanggal Capaian</label>
+                  <input type="date" id="ach-date" class="form-control font-mono" required />
+                </div>
+              </div>
+              <div class="mb-0">
+                <label class="form-label small fw-semibold">Catatan Piagam / Sertifikat</label>
+                <textarea id="ach-note" class="form-control" rows="2"></textarea>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Batal</button>
+              <button type="submit" class="btn btn-emerald">Simpan Prestasi</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: TAMBAH / EDIT SISWA -->
+    <div class="modal fade" id="modalStudentForm" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold" id="modal-student-title">Tambah Data Siswa</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <form id="form-student">
+            <input type="hidden" id="st-id" />
+            <div class="modal-body">
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">NIS</label>
+                  <input type="text" id="st-nis" class="form-control font-mono" required />
+                </div>
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">NISN</label>
+                  <input type="text" id="st-nisn" class="form-control font-mono" />
+                </div>
+              </div>
+              <div class="mb-3">
+                <label class="form-label small fw-semibold">Nama Lengkap</label>
+                <input type="text" id="st-fullname" class="form-control" required minlength="2" />
+              </div>
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Jenis Kelamin</label>
+                  <select id="st-gender" class="form-select">
+                    <option value="L">Laki-laki (L)</option>
+                    <option value="P">Perempuan (P)</option>
+                  </select>
+                </div>
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Kelas</label>
+                  <select id="st-class" class="form-select" required></select>
+                </div>
+              </div>
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">Nama Orang Tua / Wali</label>
+                  <input type="text" id="st-parent-name" class="form-control" />
+                </div>
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">No. HP Orang Tua</label>
+                  <input type="text" id="st-parent-phone" class="form-control font-mono" />
+                </div>
+              </div>
+              <div class="mb-0">
+                <label class="form-label small fw-semibold">Alamat</label>
+                <input type="text" id="st-address" class="form-control" />
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Batal</button>
+              <button type="submit" class="btn btn-emerald">Simpan Data Siswa</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: EDIT MULTI-ROLE PENGGUNA -->
+    <div class="modal fade" id="modalUserEdit" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold">Edit Akun &amp; Peran GTK</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <form id="form-user-edit">
+            <input type="hidden" id="eu-id" />
+            <div class="modal-body">
+              <div class="mb-2">
+                <label class="form-label small fw-semibold">Nama Lengkap</label>
+                <input type="text" id="eu-fullname" class="form-control" required />
+              </div>
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">NIP</label>
+                  <input type="text" id="eu-nip" class="form-control font-mono" />
+                </div>
+                <div class="col-6">
+                  <label class="form-label small fw-semibold">No. HP</label>
+                  <input type="text" id="eu-phone" class="form-control font-mono" />
+                </div>
+              </div>
+              <div class="mb-3">
+                <label class="form-label small fw-semibold">Peran yang Diampu (Bisa Lebih dari Satu kecuali Administrator)</label>
+                <div id="eu-roles-box" class="row g-2 small"></div>
+                <div id="eu-admin-hint" class="form-text text-secondary mt-1">
+                  Administrator bersifat independen (bukan guru mapel atau wali kelas) dan tidak dapat digabung dengan peran lain.
+                </div>
+              </div>
+              <div id="eu-classes-wrap" class="mb-3 d-none border rounded p-3 bg-light">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                  <label class="form-label small fw-semibold mb-0">Pilihan Kelas yang Tersedia (Guru Mapel &amp; Guru BK)</label>
+                  <div class="d-flex gap-1">
+                    <button type="button" class="btn btn-sm btn-light border py-0 px-2" id="btn-eu-cls-all">Pilih Semua</button>
+                    <button type="button" class="btn btn-sm btn-light border py-0 px-2" id="btn-eu-cls-none">Kosongkan</button>
+                  </div>
+                </div>
+                <div id="eu-classes-box" class="row g-2 small"></div>
+                <div class="form-text mt-1">
+                  Daftar kelas mengikuti data kelas aktif dan otomatis bertambah ketika kelas baru dibuat.
+                </div>
+              </div>
+              <div id="eu-subjects-wrap" class="mb-3 d-none border rounded p-3 bg-light">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                  <label class="form-label small fw-semibold mb-0">Pilihan Mata Pelajaran (Khusus Guru Mapel)</label>
+                  <div class="d-flex gap-1">
+                    <button type="button" class="btn btn-sm btn-light border py-0 px-2" id="btn-eu-subj-all">Pilih Semua</button>
+                    <button type="button" class="btn btn-sm btn-light border py-0 px-2" id="btn-eu-subj-none">Kosongkan</button>
+                  </div>
+                </div>
+                <div id="eu-subjects-box" class="row g-2 small"></div>
+                <div class="form-text mt-1">
+                  Daftar mata pelajaran sesuai data mapel pada menu Mapel &amp; Jadwal dan otomatis terbarui saat mapel baru ditambahkan.
+                </div>
+              </div>
+              <div class="mb-0">
+                <label class="form-label small fw-semibold">Reset Kata Sandi (Opsional, min. 8 karakter)</label>
+                <input type="password" id="eu-password" class="form-control" placeholder="Kosongkan jika tidak mengubah kata sandi" />
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Batal</button>
+              <button type="submit" class="btn btn-emerald">Simpan Perubahan</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: RESET PASSWORD PENGGUNA (KHUSUS ADMINISTRATOR) -->
+    <div class="modal fade" id="modalResetPassword" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold">Reset Kata Sandi Pengguna</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <form id="form-reset-password">
+            <input type="hidden" id="rp-id" />
+            <div class="modal-body">
+              <div class="surface-muted p-3 rounded mb-3">
+                <div class="small text-secondary">Akun yang akan direset kata sandinya:</div>
+                <div class="fw-bold text-slate-900 mt-1" id="rp-user-info">-</div>
+              </div>
+              <div class="mb-3">
+                <label for="rp-new-pass" class="form-label small fw-semibold">Kata Sandi Baru (Min. 8 karakter)</label>
+                <div class="input-group input-group-sm">
+                  <input type="password" id="rp-new-pass" class="form-control" required minlength="8" autocomplete="new-password" placeholder="Masukkan kata sandi baru" />
+                  <button type="button" class="btn btn-light border" id="btn-rp-toggle" title="Tampilkan / Sembunyikan">
+                    <i class="bi bi-eye"></i>
+                  </button>
+                </div>
+              </div>
+              <div class="mb-0">
+                <label for="rp-confirm-pass" class="form-label small fw-semibold">Konfirmasi Kata Sandi Baru</label>
+                <input type="password" id="rp-confirm-pass" class="form-control form-control-sm" required minlength="8" autocomplete="new-password" placeholder="Ulangi kata sandi baru" />
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Batal</button>
+              <button type="submit" class="btn btn-emerald">Simpan Kata Sandi Baru</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: EDIT KELAS (KURIKULUM MERDEKA) -->
+    <div class="modal fade" id="modalClassEdit" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold">Edit Rombongan Kelas (Kurikulum Merdeka)</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <form id="form-class-edit">
+            <input type="hidden" id="ec-id" />
+            <div class="modal-body">
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label for="ec-name" class="form-label small fw-semibold">Nama Rombel / Kelas</label>
+                  <input type="text" id="ec-name" class="form-control form-control-sm" placeholder="Contoh: X-A" required maxlength="32" />
+                </div>
+                <div class="col-6">
+                  <label for="ec-lvl" class="form-label small fw-semibold">Tingkat &amp; Fase</label>
+                  <select id="ec-lvl" class="form-select form-select-sm">
+                    <option value="X">Kelas X (Fase E · Umum)</option>
+                    <option value="XI">Kelas XI (Fase F · Pilihan)</option>
+                    <option value="XII">Kelas XII (Fase F · Pilihan)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <label for="ec-prog-preset" class="form-label small fw-semibold mb-0">Program / Pilihan Kurikulum Merdeka</label>
+                  <span id="ec-fase-label" class="small text-success fw-semibold font-mono">Fase E</span>
+                </div>
+                <select id="ec-prog-preset" class="form-select form-select-sm mb-2">
+                  <option value="Fase E · Umum (Kurikulum Merdeka)">Fase E · Umum (Kurikulum Merdeka)</option>
+                  <option value="Fase F · Pilihan Saintek (MIPA)">Fase F · Pilihan Saintek (MIPA)</option>
+                  <option value="Fase F · Pilihan Soshum (IPS)">Fase F · Pilihan Soshum (IPS)</option>
+                  <option value="Fase F · Pilihan Bahasa & Humaniora">Fase F · Pilihan Bahasa &amp; Humaniora</option>
+                  <option value="Fase F · Pilihan Keagamaan">Fase F · Pilihan Keagamaan</option>
+                  <option value="Fase F · Mapel Pilihan Umum">Fase F · Mapel Pilihan Umum</option>
+                  <option value="__CUSTOM__">Kustom / Tulis Manual...</option>
+                </select>
+                <input type="text" id="ec-prog" class="form-control form-control-sm" placeholder="Uraian program / kelompok mata pelajaran pilihan" required />
+              </div>
+              <div class="row g-2 mb-0">
+                <div class="col-5">
+                  <label for="ec-year" class="form-label small fw-semibold">Tahun Ajaran</label>
+                  <input type="text" id="ec-year" class="form-control form-control-sm font-mono" placeholder="2026/2027" required />
+                </div>
+                <div class="col-7">
+                  <label for="ec-wali" class="form-label small fw-semibold">Wali Kelas (Peran Wali Kelas)</label>
+                  <select id="ec-wali" class="form-select form-select-sm"></select>
+                </div>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Batal</button>
+              <button type="submit" class="btn btn-emerald">Simpan Perubahan Kelas</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: PRATINJAU & CETAK DOKUMEN -->
+    <div class="modal fade" id="modalPrintPreview" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-xl modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header no-print">
+            <h5 class="modal-title fw-bold">Pratinjau &amp; Cetak Dokumen Resmi</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <div class="modal-body p-4" id="print-preview-body"></div>
+          <div class="modal-footer no-print">
+            <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Tutup</button>
+            <button type="button" class="btn btn-emerald" id="btn-execute-print">
+              <i class="bi bi-printer me-1"></i> Cetak Dokumen
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: PANDUAN ADMINISTRATOR SISTEM -->
+    <div class="modal fade" id="modalAdminGuide" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <div>
+              <h5 class="modal-title fw-bold mb-0">Panduan Administrator Sistem</h5>
+              <div class="small text-secondary">Tata cara pengelolaan pengguna, rombel, kenaikan, alumni, identitas madrasah, dan pelaporan terpusat</div>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <div class="modal-body p-0">
+            <div class="row g-0 admin-guide-shell">
+              <div class="col-lg-4 admin-guide-sidebar p-3">
+                <div class="layout-dropdown-header px-2">Daftar Topik Panduan</div>
+                <div class="d-flex flex-column gap-1" id="admin-guide-nav"></div>
+              </div>
+              <div class="col-lg-8 admin-guide-main p-4" id="admin-guide-content"></div>
+            </div>
+          </div>
+          <div class="modal-footer justify-content-between">
+            <div class="small text-secondary">Hanya tampil saat login sebagai Administrator Sistem</div>
+            <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Tutup Panduan</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: PANDUAN PENGGUNA (GURU MAPEL, WALI KELAS, GURU BK & KEPALA MADRASAH) -->
+    <div class="modal fade" id="modalUserGuide" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <div>
+              <h5 class="modal-title fw-bold mb-0">Panduan Pengguna SIGAP MANSAGEKA</h5>
+              <div class="small text-secondary">Panduan operasional peran Guru Mapel, Wali Kelas, Guru BK, dan Kepala Madrasah</div>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <div class="modal-body p-0">
+            <div class="user-guide-tabs-bar px-3 pt-3 px-md-4" role="tablist" id="user-guide-tabs"></div>
+            <div class="p-3 p-md-4" id="user-guide-content"></div>
+          </div>
+          <div class="modal-footer justify-content-between">
+            <div class="small text-secondary">Pilih tab peran di atas untuk melihat rincian tugas dan alur kerja</div>
+            <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Tutup Panduan</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL KONFIRMASI -->
+    <div class="modal fade" id="modalConfirm" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h6 class="modal-title fw-bold" id="confirm-title">Konfirmasi</h6>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <div class="modal-body small text-secondary" id="confirm-message">Apakah Anda yakin?</div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Batal</button>
+            <button type="button" class="btn btn-sm btn-danger" id="confirm-ok">Ya, Lanjutkan</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script
+      src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+      integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+      crossorigin="anonymous"
+    ></script>
+    <script src="/js/api.js"></script>
+    <script src="/js/app.js"></script>
+  </body>
+</html>

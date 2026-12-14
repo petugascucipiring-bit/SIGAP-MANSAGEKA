@@ -1,0 +1,8 @@
+{
+  "name": "SIGAP MANSAGEKA",
+  "description": "Sistem Informasi Grade, Absensi, dan Pembinaan Berjenjang - MAN 1 Gunungkidul",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
