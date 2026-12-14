@@ -25,12 +25,25 @@ function createMysqlAdapter() {
   });
 
   async function init() {
+    const [jacPreRows] = await pool.execute(
+      `SELECT COUNT(*) AS cnt
+       FROM information_schema.tables
+       WHERE table_schema = DATABASE() AND table_name = 'journal_activity_categories'`
+    );
+    const jacExistedBeforeSql = Number(jacPreRows[0] && jacPreRows[0].cnt) > 0;
+
     const schemaPath = path.join(__dirname, '..', 'database.sql');
     if (fs.existsSync(schemaPath)) {
       const rawSql = fs.readFileSync(schemaPath, 'utf8');
-      const statements = rawSql
+      let statements = rawSql
         .replace(/^\s*CREATE DATABASE[\s\S]*?;\s*/im, '')
         .replace(/^\s*USE\s+[\s\S]*?;\s*/im, '');
+      if (jacExistedBeforeSql) {
+        statements = statements.replace(
+          /INSERT IGNORE INTO journal_activity_categories[\s\S]*?;\s*/im,
+          ''
+        );
+      }
       await pool.query(statements);
     }
     const [cols] = await pool.execute(
@@ -52,10 +65,14 @@ function createMysqlAdapter() {
     if (!colSet.has('kakemenag_nip')) {
       await pool.execute("ALTER TABLE app_settings ADD COLUMN kakemenag_nip VARCHAR(40) NOT NULL DEFAULT ''");
     }
-    await pool.execute("DELETE FROM roles WHERE code = 'GURU_PIKET'");
-    await pool.execute(
-      "ALTER TABLE roles MODIFY COLUMN code ENUM('ADMIN','GURU_MAPEL','WALI_KELAS','GURU_BK','KEPALA_MADRASAH') NOT NULL UNIQUE"
-    );
+    const [roleColRows] = await pool.execute("SHOW COLUMNS FROM roles LIKE 'code'");
+    const roleColType = String((roleColRows[0] && roleColRows[0].Type) || '');
+    if (roleColType.includes('GURU_PIKET')) {
+      await pool.execute("DELETE FROM roles WHERE code = 'GURU_PIKET'");
+      await pool.execute(
+        "ALTER TABLE roles MODIFY COLUMN code ENUM('ADMIN','GURU_MAPEL','WALI_KELAS','GURU_BK','KEPALA_MADRASAH') NOT NULL"
+      );
+    }
     await pool.execute(
       `CREATE TABLE IF NOT EXISTS user_class_assignments (
         id INT AUTO_INCREMENT PRIMARY KEY,
