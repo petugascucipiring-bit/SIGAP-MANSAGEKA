@@ -262,6 +262,7 @@ function createAttendanceRouter(db, authMiddleware) {
       });
       return res.json({ recap });
     } catch (err) {
+      console.error('[SIGAP] GET /attendance/recap error:', err);
       return res.status(500).json({ error: 'Gagal memuat rekapitulasi absensi.' });
     }
   });
@@ -381,6 +382,7 @@ function createAttendanceRouter(db, authMiddleware) {
       }
       return res.status(400).json({ error: 'Format ekspor tidak didukung (gunakan xlsx, docx, atau pdf).' });
     } catch (err) {
+      console.error('[SIGAP] GET /attendance/export error:', err);
       return res.status(500).json({ error: 'Gagal mengekspor rekapitulasi absensi.' });
     }
   });

@@ -21,8 +21,32 @@ function createMysqlAdapter() {
     connectionLimit: 10,
     queueLimit: 0,
     multipleStatements: true,
-    charset: 'utf8mb4',
+    charset: 'utf8mb4_unicode_ci',
   });
+
+  function getMonthDateBounds(monthStr) {
+    const clean = String(monthStr || '').trim().slice(0, 7);
+    const fallback = getTodayDateString().slice(0, 7);
+    const target = /^\d{4}-\d{2}$/.test(clean) ? clean : fallback;
+    const parts = target.split('-').map(Number);
+    const year = parts[0];
+    const mon = parts[1];
+    if (!Number.isInteger(year) || !Number.isInteger(mon) || mon < 1 || mon > 12) {
+      const fbParts = fallback.split('-').map(Number);
+      const fbLast = new Date(Date.UTC(fbParts[0], fbParts[1], 0)).getUTCDate();
+      return {
+        month: fallback,
+        start: fallback + '-01',
+        end: fallback + '-' + String(fbLast).padStart(2, '0'),
+      };
+    }
+    const lastDay = new Date(Date.UTC(year, mon, 0)).getUTCDate();
+    return {
+      month: target,
+      start: target + '-01',
+      end: target + '-' + String(lastDay).padStart(2, '0'),
+    };
+  }
 
   async function init() {
     const [jacPreRows] = await pool.execute(
@@ -901,7 +925,9 @@ function createMysqlAdapter() {
       const yr = academicYear || settings.active_academic_year;
       const sem = semester || settings.active_semester;
       const targetDate = formatDateValue(date) || getTodayDateString();
-      const monthPrefix = month ? String(month).slice(0, 7) : getTodayDateString().slice(0, 7);
+      const monthBounds = getMonthDateBounds(month);
+      const parsedClassId = Number(classId);
+      const parsedAssignmentId = Number(assignmentId);
 
       const joinConds = ['ar.student_id = s.id'];
       const params = [];
@@ -909,18 +935,18 @@ function createMysqlAdapter() {
         joinConds.push('ar.attendance_scope = ?');
         params.push(scope);
       }
-      if (assignmentId && (!scope || scope === 'GURU_MAPEL')) {
+      if (Number.isInteger(parsedAssignmentId) && parsedAssignmentId > 0 && (!scope || scope === 'GURU_MAPEL')) {
         joinConds.push(
           'ar.session_id IN (SELECT ss.id FROM subject_sessions ss WHERE ss.assignment_id = ?)'
         );
-        params.push(Number(assignmentId));
+        params.push(parsedAssignmentId);
       }
       if (periodType === 'HARIAN') {
         joinConds.push('ar.attendance_date = ?');
         params.push(targetDate);
       } else if (periodType === 'BULANAN') {
-        joinConds.push("DATE_FORMAT(ar.attendance_date, '%Y-%m') = ?");
-        params.push(monthPrefix);
+        joinConds.push('ar.attendance_date >= ? AND ar.attendance_date <= ?');
+        params.push(monthBounds.start, monthBounds.end);
       } else if (periodType === 'SEMESTER') {
         joinConds.push('ar.academic_year = ? AND ar.semester = ?');
         params.push(yr, sem);
@@ -930,9 +956,9 @@ function createMysqlAdapter() {
       }
 
       let where = "WHERE s.status = 'AKTIF'";
-      if (classId) {
+      if (Number.isInteger(parsedClassId) && parsedClassId > 0) {
         where += ' AND s.class_id = ?';
-        params.push(Number(classId));
+        params.push(parsedClassId);
       }
 
       const [rows] = await pool.execute(
@@ -946,7 +972,7 @@ function createMysqlAdapter() {
          JOIN classes c ON c.id = s.class_id
          LEFT JOIN attendance_records ar ON ${joinConds.join(' AND ')}
          ${where}
-         GROUP BY s.id
+         GROUP BY s.id, s.nis, s.full_name, c.name
          ORDER BY c.name ASC, s.full_name ASC`,
         params
       );
@@ -1064,7 +1090,7 @@ function createMysqlAdapter() {
         semester: sem,
       });
       const [rows] = await pool.execute(
-        `SELECT s.id AS student_id, s.nis, s.full_name, c.name AS class_name, sg.*
+        `SELECT sg.*, s.id AS student_id, s.nis, s.full_name, c.name AS class_name
          FROM students s
          JOIN classes c ON c.id = s.class_id
          LEFT JOIN student_grades sg
@@ -1776,13 +1802,17 @@ function createMysqlAdapter() {
     async listTeacherJournals({ userId, month } = {}) {
       const params = [];
       const conds = [];
-      if (userId !== undefined && userId !== null && userId !== '' && userId !== 'ALL') {
-        conds.push('tj.user_id = ?');
-        params.push(Number(userId));
+      if (userId !== undefined && userId !== null && userId !== '' && String(userId).toUpperCase() !== 'ALL') {
+        const parsedUid = Number(userId);
+        if (Number.isInteger(parsedUid) && parsedUid > 0) {
+          conds.push('tj.user_id = ?');
+          params.push(parsedUid);
+        }
       }
-      if (month && /^\d{4}-\d{2}$/.test(String(month))) {
-        conds.push("DATE_FORMAT(tj.journal_date, '%Y-%m') = ?");
-        params.push(String(month));
+      if (month && /^\d{4}-\d{2}$/.test(String(month).trim())) {
+        const monthBounds = getMonthDateBounds(month);
+        conds.push('tj.journal_date >= ? AND tj.journal_date <= ?');
+        params.push(monthBounds.start, monthBounds.end);
       }
       const whereClause = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
       const [jRows] = await pool.execute(
@@ -1811,16 +1841,18 @@ function createMysqlAdapter() {
       );
       const userRoleMap = new Map();
       urRows.forEach((ur) => {
-        if (!userRoleMap.has(Number(ur.user_id))) userRoleMap.set(Number(ur.user_id), []);
-        userRoleMap.get(Number(ur.user_id)).push(ur.code);
+        const uid = Number(ur.user_id);
+        if (!userRoleMap.has(uid)) userRoleMap.set(uid, []);
+        userRoleMap.get(uid).push(ur.code);
       });
       const slotMap = new Map();
       sRows.forEach((s) => {
-        if (!slotMap.has(s.journal_id)) slotMap.set(s.journal_id, new Map());
-        slotMap.get(s.journal_id).set(Number(s.slot_number), s);
+        const jid = Number(s.journal_id);
+        if (!slotMap.has(jid)) slotMap.set(jid, new Map());
+        slotMap.get(jid).set(Number(s.slot_number), s);
       });
       return jRows.map((j) => {
-        const jSlots = slotMap.get(j.id) || new Map();
+        const jSlots = slotMap.get(Number(j.id)) || new Map();
         const normalizedSlots = [];
         for (let i = 1; i <= 12; i++) {
           const found = jSlots.get(i);

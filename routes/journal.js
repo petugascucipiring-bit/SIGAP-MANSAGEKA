@@ -239,6 +239,7 @@ function createJournalRouter(db, authMiddleware) {
       const categories = await db.listJournalCategories();
       return res.json({ categories });
     } catch (err) {
+      console.error('[SIGAP] GET /journal-categories error:', err);
       return res.status(500).json({ error: 'Gagal memuat daftar jenis kegiatan jurnal.' });
     }
   });
@@ -361,6 +362,7 @@ function createJournalRouter(db, authMiddleware) {
           dualSignature: buildJournalDualSignature(resolved.targetUser, settings, getWibTodayDateString(), req.user),
         });
       } catch (err) {
+        console.error('[SIGAP] GET /journals error:', err);
         return res.status(500).json({ error: 'Gagal memuat data jurnal harian.' });
       }
     }
@@ -391,6 +393,7 @@ function createJournalRouter(db, authMiddleware) {
           },
         });
       } catch (err) {
+        console.error('[SIGAP] GET /journals/day error:', err);
         return res.status(500).json({ error: 'Gagal memuat jurnal harian pada tanggal dipilih.' });
       }
     }
@@ -467,6 +470,7 @@ function createJournalRouter(db, authMiddleware) {
           },
         });
       } catch (err) {
+        console.error('[SIGAP] PUT /journals/day error:', err);
         return res.status(500).json({ error: 'Gagal menyimpan jurnal harian.' });
       }
     }
@@ -651,6 +655,7 @@ function createJournalRouter(db, authMiddleware) {
           dualSignature,
         });
       } catch (err) {
+        console.error('[SIGAP] GET /journals/export error:', err);
         return res.status(500).json({ error: 'Gagal mengekspor laporan jurnal harian.' });
       }
     }

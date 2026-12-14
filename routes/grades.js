@@ -242,6 +242,7 @@ function createGradesRouter(db, authMiddleware) {
           weights,
         });
       } catch (err) {
+        console.error('[SIGAP] GET /grades/sheet error:', err);
         return res.status(500).json({ error: 'Gagal memuat lembar nilai siswa.' });
       }
     }
@@ -356,6 +357,7 @@ function createGradesRouter(db, authMiddleware) {
           rows: data.rows,
         });
       } catch (err) {
+        console.error('[SIGAP] GET /grades/class-recap error:', err);
         return res.status(500).json({ error: 'Gagal memuat rekap nilai lintas mata pelajaran.' });
       }
     }
@@ -708,6 +710,7 @@ function createGradesRouter(db, authMiddleware) {
         notesLines,
       });
       } catch (err) {
+        console.error('[SIGAP] GET /grades/export error:', err);
         return res.status(500).json({ error: 'Gagal mengekspor nilai siswa.' });
       }
     }

@@ -44,6 +44,7 @@ function createCoachingRouter(db, authMiddleware) {
       });
       return res.json({ cases });
     } catch (err) {
+      console.error('[SIGAP] GET /coaching/cases error:', err);
       return res.status(500).json({ error: 'Gagal memuat kasus pelanggaran.' });
     }
   });
@@ -419,6 +420,7 @@ function createCoachingRouter(db, authMiddleware) {
       });
       return res.json({ positives });
     } catch (err) {
+      console.error('[SIGAP] GET /coaching/positives error:', err);
       return res.status(500).json({ error: 'Gagal memuat catatan positif.' });
     }
   });
@@ -467,6 +469,7 @@ function createCoachingRouter(db, authMiddleware) {
       });
       return res.json({ achievements });
     } catch (err) {
+      console.error('[SIGAP] GET /coaching/achievements error:', err);
       return res.status(500).json({ error: 'Gagal memuat daftar prestasi siswa.' });
     }
   });
@@ -669,6 +672,7 @@ function createCoachingRouter(db, authMiddleware) {
         settings,
       });
     } catch (err) {
+      console.error('[SIGAP] GET /coaching/export error:', err);
       return res.status(500).json({ error: 'Gagal mengekspor data pembinaan siswa.' });
     }
   });
