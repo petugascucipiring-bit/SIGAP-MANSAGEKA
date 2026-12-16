@@ -60,8 +60,18 @@ async function startServer() {
   app.use(express.urlencoded({ extended: true, limit: '8mb' }));
 
   // Sajikan aset gambar dan frontend statis HTML5 + Bootstrap 5
-  app.use('/assets', express.static(path.join(__dirname, 'src', 'assets')));
-  app.use(express.static(path.join(__dirname, 'public')));
+  app.use('/assets', express.static(path.join(__dirname, 'src', 'assets'), { maxAge: '1d' }));
+  app.use(
+    express.static(path.join(__dirname, 'public'), {
+      etag: true,
+      lastModified: true,
+      setHeaders: function (res, filePath) {
+        if (/\.(html|css|js)$/i.test(filePath)) {
+          res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        }
+      },
+    })
+  );
 
   // Endpoint healthcheck untuk pemantauan LiteSpeed / Hostinger
   app.get('/api/health', async function (req, res) {
@@ -96,6 +106,7 @@ async function startServer() {
     if (req.path.startsWith('/api/')) {
       return res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
     }
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     return res.sendFile(path.join(__dirname, 'public', 'index.html'));
   });
 
