@@ -857,12 +857,26 @@
     switchView('dashboard');
   }
 
+  function getUserInitials(name) {
+    const cleaned = String(name || '')
+      .replace(/[^A-Za-z\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (!cleaned.length) return 'SM';
+    if (cleaned.length === 1) return cleaned[0].slice(0, 2).toUpperCase();
+    return (cleaned[0][0] + cleaned[1][0]).toUpperCase();
+  }
+
   function syncHeaderUserMeta() {
     if (!state.user) return;
     const rolesText = formatRoles(state.user.roles);
-    document.getElementById('sidebar-user-name').textContent = state.user.full_name || '-';
+    const fullName = state.user.full_name || '-';
+    document.getElementById('sidebar-user-name').textContent = fullName;
     document.getElementById('sidebar-user-role').textContent = rolesText;
-    document.getElementById('topbar-user-name').textContent = state.user.full_name || '-';
+    const avatarEl = document.getElementById('sidebar-user-avatar');
+    if (avatarEl) avatarEl.textContent = getUserInitials(fullName);
+    document.getElementById('topbar-user-name').textContent = fullName;
     document.getElementById('topbar-meta').textContent =
       rolesText + ' · TA ' + (state.settings.active_academic_year || '2026/2027');
   }
@@ -2130,6 +2144,7 @@
 
   async function renderCurrentView() {
     const container = document.getElementById('view-container');
+    container.classList.remove('view-reveal');
     container.innerHTML =
       '<div class="surface-card p-5 text-center text-secondary small"><div class="spinner-border spinner-border-sm text-success me-2"></div>Memuat data...</div>';
     try {
@@ -2141,6 +2156,8 @@
       else if (state.currentView === 'master') await renderMaster(container);
       else if (state.currentView === 'settings') await renderSettings(container);
       else if (state.currentView === 'admin-profile') await renderAdminProfile(container);
+      void container.offsetWidth;
+      container.classList.add('view-reveal');
     } catch (err) {
       container.innerHTML = '<div class="alert alert-danger small">' + esc(err.message) + '</div>';
     }
@@ -2149,11 +2166,53 @@
   // ===========================================================================
   // VIEW 1: BERANDA EKSEKUTIF
   // ===========================================================================
+  function getTimeGreeting() {
+    const hour = new Date().getHours();
+    if (hour >= 4 && hour < 11) return 'Selamat Pagi';
+    if (hour >= 11 && hour < 15) return 'Selamat Siang';
+    if (hour >= 15 && hour < 18) return 'Selamat Sore';
+    return 'Selamat Malam';
+  }
+
+  function formatDashboardTodayLabel() {
+    try {
+      return new Intl.DateTimeFormat('id-ID', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      }).format(new Date());
+    } catch (_e) {
+      return todayISO();
+    }
+  }
+
+  function buildWelcomeStrip(settingsObj) {
+    const userName = (state.user && state.user.full_name) || 'Pengguna';
+    const rolesText = formatRoles((state.user && state.user.roles) || []);
+    const ta = (settingsObj && settingsObj.active_academic_year) || state.settings.active_academic_year || '2026/2027';
+    const sem = (settingsObj && settingsObj.active_semester) || state.settings.active_semester || 'Genap';
+    return (
+      '<div class="dash-welcome-strip">' +
+      '  <div>' +
+      '    <div class="dash-welcome-kicker">' + esc(getTimeGreeting()) + '</div>' +
+      '    <h2 class="dash-welcome-title">' + esc(userName) + '</h2>' +
+      '    <div class="dash-welcome-meta">' + esc(rolesText) + ' · Tahun Ajaran ' + esc(ta) + ' · Semester ' + esc(sem) + '</div>' +
+      '  </div>' +
+      '  <div class="dash-welcome-date">' +
+      '    <div class="fw-semibold text-body">' + esc(formatDashboardTodayLabel()) + '</div>' +
+      '    <div class="small">MAN 1 Gunungkidul</div>' +
+      '  </div>' +
+      '</div>'
+    );
+  }
+
   async function renderDashboard(container) {
     const data = await api.request('/dashboard');
     const k = data.kpis;
     const sc = data.stageCounts || {};
     const trendSvg = buildTrendSvg(data.attendanceTrend || []);
+    const welcomeHtml = buildWelcomeStrip(data.settings);
 
     if (hasRole('ADMIN')) {
       const countX = state.classes.filter((c) => c.grade_level === 'X').length;
@@ -2178,39 +2237,40 @@
         : '<tr><td colspan="5" class="text-center py-4 text-secondary small">Belum ada data rombongan belajar.</td></tr>';
 
       container.innerHTML =
+        welcomeHtml +
         '<div class="row g-3 mb-4">' +
-        '  <div class="col-6 col-xl-3"><div class="surface-card p-3 h-100"><div class="kpi-label">Siswa Aktif</div><div class="kpi-value tabular-nums">' + esc(k.totalStudents) + '</div><div class="small text-secondary mt-1">TA ' + esc(data.settings.active_academic_year) + ' · ' + esc(data.settings.active_semester) + '</div></div></div>' +
-        '  <div class="col-6 col-xl-3"><div class="surface-card p-3 h-100"><div class="kpi-label">Rombel Kurikulum Merdeka</div><div class="kpi-value tabular-nums">' + esc(k.totalClasses) + '</div><div class="small text-secondary mt-1">X (' + esc(countX) + ') · XI (' + esc(countXI) + ') · XII (' + esc(countXII) + ')</div></div></div>' +
-        '  <div class="col-6 col-xl-3"><div class="surface-card p-3 h-100"><div class="kpi-label">Mata Pelajaran &amp; Jadwal</div><div class="kpi-value tabular-nums">' + esc(state.subjects.length) + '</div><div class="small text-secondary mt-1">' + esc(state.assignments.length) + ' jadwal mengajar aktif</div></div></div>' +
-        '  <div class="col-6 col-xl-3"><div class="surface-card p-3 h-100"><div class="kpi-label">Kehadiran Siswa Hari Ini</div><div class="kpi-value tabular-nums">' + esc(k.attendanceRateToday) + '%</div><div class="small text-secondary mt-1">Rekap harian madrasah</div></div></div>' +
+        '  <div class="col-6 col-xl-3"><div class="kpi-card"><div class="kpi-card-top"><div class="kpi-label">Siswa Aktif</div><span class="kpi-icon-box"><i class="bi bi-people"></i></span></div><div class="kpi-value tabular-nums">' + esc(k.totalStudents) + '</div><div class="kpi-foot">TA ' + esc(data.settings.active_academic_year) + ' · ' + esc(data.settings.active_semester) + '</div></div></div>' +
+        '  <div class="col-6 col-xl-3"><div class="kpi-card"><div class="kpi-card-top"><div class="kpi-label">Rombel Kurikulum Merdeka</div><span class="kpi-icon-box"><i class="bi bi-building"></i></span></div><div class="kpi-value tabular-nums">' + esc(k.totalClasses) + '</div><div class="kpi-foot">X (' + esc(countX) + ') · XI (' + esc(countXI) + ') · XII (' + esc(countXII) + ')</div></div></div>' +
+        '  <div class="col-6 col-xl-3"><div class="kpi-card"><div class="kpi-card-top"><div class="kpi-label">Mata Pelajaran &amp; Jadwal</div><span class="kpi-icon-box"><i class="bi bi-calendar-week"></i></span></div><div class="kpi-value tabular-nums">' + esc(state.subjects.length) + '</div><div class="kpi-foot">' + esc(state.assignments.length) + ' jadwal mengajar aktif</div></div></div>' +
+        '  <div class="col-6 col-xl-3"><div class="kpi-card"><div class="kpi-card-top"><div class="kpi-label">Kehadiran Siswa Hari Ini</div><span class="kpi-icon-box"><i class="bi bi-check2-circle"></i></span></div><div class="kpi-value tabular-nums">' + esc(k.attendanceRateToday) + '%</div><div class="kpi-foot">Rekap harian madrasah</div></div></div>' +
         '</div>' +
         '<div class="row g-3 mb-4">' +
-        '  <div class="col-lg-7"><div class="surface-card p-4 h-100"><h2 class="h6 fw-bold mb-1">Tren Kehadiran 7 Hari Terakhir</h2><div class="small text-secondary mb-3">Hadir (Hijau) · Izin/Sakit (Biru) · Alpa (Merah)</div>' + trendSvg + '</div></div>' +
+        '  <div class="col-lg-7"><div class="surface-card p-4 h-100 d-flex flex-column justify-content-between"><div><h2 class="h6 fw-bold mb-1">Tren Kehadiran 7 Hari Terakhir</h2><div class="small text-secondary mb-3">Hadir (Aksen Utama) · Izin/Sakit (Biru) · Alpa (Merah)</div></div><div class="my-auto">' + trendSvg + '</div></div></div>' +
         '  <div class="col-lg-5"><div class="surface-card p-4 h-100">' +
-        '    <h2 class="h6 fw-bold mb-2">Tata Kelola Administrator</h2>' +
-        '    <p class="small text-secondary mb-3">Administrator bersifat independen dan berfokus pada pengelolaan pengguna, rombel, jadwal, serta konfigurasi madrasah.</p>' +
-        '    <div class="d-grid gap-2">' +
-        '      <button type="button" class="btn btn-sm btn-light border text-start d-flex justify-content-between align-items-center btn-admin-jump" data-mtab="students"><span><i class="bi bi-person-lines-fill me-2 text-success"></i>Data Induk Siswa</span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
-        '      <button type="button" class="btn btn-sm btn-light border text-start d-flex justify-content-between align-items-center btn-admin-jump" data-mtab="promotions"><span><i class="bi bi-mortarboard me-2 text-success"></i>Kenaikan Kelas &amp; Alumni</span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
-        '      <button type="button" class="btn btn-sm btn-light border text-start d-flex justify-content-between align-items-center btn-admin-jump" data-mtab="users"><span><i class="bi bi-people me-2 text-success"></i>Kelola User GTK &amp; Reset Sandi</span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
-        '      <button type="button" class="btn btn-sm btn-light border text-start d-flex justify-content-between align-items-center btn-admin-jump" data-mtab="classes"><span><i class="bi bi-building me-2 text-success"></i>Kelola Rombel Kurikulum Merdeka</span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
-        '      <button type="button" class="btn btn-sm btn-light border text-start d-flex justify-content-between align-items-center btn-admin-jump" data-mtab="journal-categories"><span><i class="bi bi-list-check me-2 text-success"></i>Kelola Jenis Kegiatan Jurnal</span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
-        '      <button type="button" class="btn btn-sm btn-light border text-start d-flex justify-content-between align-items-center" id="btn-dash-settings"><span><i class="bi bi-gear me-2 text-success"></i>Pengaturan Aplikasi &amp; Logo Kop</span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
-        '      <button type="button" class="btn btn-sm btn-light border text-start d-flex justify-content-between align-items-center" id="btn-dash-admin-profile"><span><i class="bi bi-person-badge me-2 text-success"></i>Profil Administrator Independen</span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
+        '    <h2 class="h6 fw-bold mb-1">Tata Kelola Administrator</h2>' +
+        '    <p class="small text-secondary mb-3">Akses cepat pengelolaan data induk, rombel, jadwal, serta konfigurasi madrasah.</p>' +
+        '    <div class="dash-action-grid">' +
+        '      <button type="button" class="dash-action-btn btn-admin-jump" data-mtab="students"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-person-lines-fill"></i></span><span>Data Induk Siswa</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
+        '      <button type="button" class="dash-action-btn btn-admin-jump" data-mtab="promotions"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-mortarboard"></i></span><span>Kenaikan Kelas &amp; Alumni</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
+        '      <button type="button" class="dash-action-btn btn-admin-jump" data-mtab="users"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-people"></i></span><span>Kelola User GTK &amp; Reset Sandi</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
+        '      <button type="button" class="dash-action-btn btn-admin-jump" data-mtab="classes"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-building"></i></span><span>Kelola Rombel Kurikulum Merdeka</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
+        '      <button type="button" class="dash-action-btn btn-admin-jump" data-mtab="journal-categories"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-list-check"></i></span><span>Kelola Jenis Kegiatan Jurnal</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
+        '      <button type="button" class="dash-action-btn" id="btn-dash-settings"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-gear"></i></span><span>Pengaturan Aplikasi &amp; Logo Kop</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
+        '      <button type="button" class="dash-action-btn" id="btn-dash-admin-profile"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-person-badge"></i></span><span>Profil Administrator Independen</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
         '    </div>' +
         '    <div class="border-top pt-3 mt-3">' +
         '      <div class="small fw-semibold text-secondary mb-2">Pusat Rekapitulasi, Pratinjau &amp; Cetak</div>' +
         '      <div class="row g-2">' +
-        '        <div class="col-6"><button type="button" class="btn btn-sm btn-outline-success w-100 text-start btn-admin-recap-jump" data-rview="attendance"><i class="bi bi-calendar2-check me-1"></i>Rekap Absensi</button></div>' +
-        '        <div class="col-6"><button type="button" class="btn btn-sm btn-outline-success w-100 text-start btn-admin-recap-jump" data-rview="grades"><i class="bi bi-journal-check me-1"></i>Rekap Nilai</button></div>' +
-        '        <div class="col-6"><button type="button" class="btn btn-sm btn-outline-success w-100 text-start btn-admin-recap-jump" data-rview="journal"><i class="bi bi-journal-richtext me-1"></i>Rekap Jurnal</button></div>' +
-        '        <div class="col-6"><button type="button" class="btn btn-sm btn-outline-success w-100 text-start btn-admin-recap-jump" data-rview="coaching"><i class="bi bi-diagram-3 me-1"></i>Rekap Pembinaan</button></div>' +
+        '        <div class="col-6"><button type="button" class="dash-recap-btn btn-admin-recap-jump" data-rview="attendance"><i class="bi bi-calendar2-check"></i><span>Rekap Absensi</span></button></div>' +
+        '        <div class="col-6"><button type="button" class="dash-recap-btn btn-admin-recap-jump" data-rview="grades"><i class="bi bi-journal-check"></i><span>Rekap Nilai</span></button></div>' +
+        '        <div class="col-6"><button type="button" class="dash-recap-btn btn-admin-recap-jump" data-rview="journal"><i class="bi bi-journal-richtext"></i><span>Rekap Jurnal</span></button></div>' +
+        '        <div class="col-6"><button type="button" class="dash-recap-btn btn-admin-recap-jump" data-rview="coaching"><i class="bi bi-diagram-3"></i><span>Rekap Pembinaan</span></button></div>' +
         '      </div>' +
         '    </div>' +
         '  </div></div>' +
         '</div>' +
         '<div class="surface-card overflow-hidden">' +
-        '  <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center"><h2 class="h6 fw-bold mb-0">Rombongan Belajar Aktif (Kurikulum Merdeka)</h2><button type="button" class="btn btn-sm btn-light border btn-admin-jump" data-mtab="classes">Buka Panel Administrasi</button></div>' +
+        '  <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2"><h2 class="h6 fw-bold mb-0">Rombongan Belajar Aktif (Kurikulum Merdeka)</h2><button type="button" class="btn btn-sm btn-light border btn-admin-jump" data-mtab="classes">Buka Panel Administrasi</button></div>' +
         '  <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Kelas</th><th>Tingkat &amp; Fase</th><th>Program Pilihan</th><th>Wali Kelas</th><th class="text-end">Jumlah Siswa</th></tr></thead><tbody>' + classSummaryRows + '</tbody></table></div>' +
         '</div>';
 
@@ -2262,25 +2322,48 @@
           .join('')
       : '<tr><td colspan="5" class="text-center py-4 text-secondary small">Belum ada kasus pelanggaran aktif.</td></tr>';
 
+    const stageItems = [
+      { label: 'Tahap 1 · Guru Mapel (Maks 3x)', count: Number(sc.GURU_MAPEL || 0), tone: '' },
+      { label: 'Tahap 2 · Wali Kelas (Maks 3x)', count: Number(sc.WALI_KELAS || 0), tone: '' },
+      { label: 'Tahap 3 · Guru BK (Maks 3x)', count: Number(sc.GURU_BK || 0), tone: '' },
+      { label: 'Tahap 4 · Kepala Madrasah', count: Number(sc.KEPALA_MADRASAH || 0), tone: '' },
+      { label: 'Selesai Ditangani', count: Number(sc.SELESAI || 0), tone: 'text-success' },
+    ];
+    const stageTotal = Math.max(
+      1,
+      stageItems.reduce(function (acc, item) {
+        return acc + item.count;
+      }, 0)
+    );
+    const stageRowsHtml = stageItems
+      .map(function (item) {
+        const pct = item.count > 0 ? Math.max(6, Math.round((item.count / stageTotal) * 100)) : 0;
+        return (
+          '<div class="stage-progress-row">' +
+          '  <div class="d-flex justify-content-between align-items-center small">' +
+          '    <span>' + esc(item.label) + '</span>' +
+          '    <strong class="font-mono ' + item.tone + '">' + esc(item.count) + '</strong>' +
+          '  </div>' +
+          '  <div class="stage-progress-track"><div class="stage-progress-fill" style="width:' + pct + '%"></div></div>' +
+          '</div>'
+        );
+      })
+      .join('');
+
     container.innerHTML =
+      welcomeHtml +
       '<div class="row g-3 mb-4">' +
-      '  <div class="col-6 col-xl-3"><div class="surface-card p-3 h-100"><div class="kpi-label">Siswa Aktif</div><div class="kpi-value tabular-nums">' + esc(k.totalStudents) + '</div><div class="small text-secondary mt-1">' + esc(k.totalClasses) + ' rombongan belajar</div></div></div>' +
-      '  <div class="col-6 col-xl-3"><div class="surface-card p-3 h-100"><div class="kpi-label">Kehadiran Hari Ini</div><div class="kpi-value tabular-nums">' + esc(k.attendanceRateToday) + '%</div><div class="small text-secondary mt-1">TA ' + esc(data.settings.active_academic_year) + ' · ' + esc(data.settings.active_semester) + '</div></div></div>' +
-      '  <div class="col-6 col-xl-3"><div class="surface-card p-3 h-100"><div class="kpi-label">Kasus Pembinaan Aktif</div><div class="kpi-value tabular-nums">' + esc(k.activeCasesCount) + '</div><div class="small text-secondary mt-1">Dalam alur eskalasi berjenjang</div></div></div>' +
-      '  <div class="col-6 col-xl-3"><div class="surface-card p-3 h-100"><div class="kpi-label">Prestasi &amp; Catatan Positif</div><div class="kpi-value tabular-nums">' + esc(k.achievementsCount + k.positiveCount) + '</div><div class="small text-secondary mt-1">' + esc(k.achievementsCount) + ' prestasi · ' + esc(k.positiveCount) + ' catatan positif</div></div></div>' +
+      '  <div class="col-6 col-xl-3"><div class="kpi-card"><div class="kpi-card-top"><div class="kpi-label">Siswa Aktif</div><span class="kpi-icon-box"><i class="bi bi-people"></i></span></div><div class="kpi-value tabular-nums">' + esc(k.totalStudents) + '</div><div class="kpi-foot">' + esc(k.totalClasses) + ' rombongan belajar</div></div></div>' +
+      '  <div class="col-6 col-xl-3"><div class="kpi-card"><div class="kpi-card-top"><div class="kpi-label">Kehadiran Hari Ini</div><span class="kpi-icon-box"><i class="bi bi-check2-circle"></i></span></div><div class="kpi-value tabular-nums">' + esc(k.attendanceRateToday) + '%</div><div class="kpi-foot">TA ' + esc(data.settings.active_academic_year) + ' · ' + esc(data.settings.active_semester) + '</div></div></div>' +
+      '  <div class="col-6 col-xl-3"><div class="kpi-card"><div class="kpi-card-top"><div class="kpi-label">Kasus Pembinaan Aktif</div><span class="kpi-icon-box"><i class="bi bi-shield-check"></i></span></div><div class="kpi-value tabular-nums">' + esc(k.activeCasesCount) + '</div><div class="kpi-foot">Dalam alur eskalasi berjenjang</div></div></div>' +
+      '  <div class="col-6 col-xl-3"><div class="kpi-card"><div class="kpi-card-top"><div class="kpi-label">Prestasi &amp; Catatan Positif</div><span class="kpi-icon-box"><i class="bi bi-award"></i></span></div><div class="kpi-value tabular-nums">' + esc(k.achievementsCount + k.positiveCount) + '</div><div class="kpi-foot">' + esc(k.achievementsCount) + ' prestasi · ' + esc(k.positiveCount) + ' catatan positif</div></div></div>' +
       '</div>' +
       '<div class="row g-3 mb-4">' +
-      '  <div class="col-lg-7"><div class="surface-card p-4 h-100"><h2 class="h6 fw-bold mb-1">Tren Kehadiran 7 Hari Terakhir</h2><div class="small text-secondary mb-3">Hadir (Hijau) · Izin/Sakit (Biru) · Alpa (Merah)</div>' + trendSvg + '</div></div>' +
-      '  <div class="col-lg-5"><div class="surface-card p-4 h-100"><h2 class="h6 fw-bold mb-3">Sebaran Tahap Pembinaan Berjenjang</h2>' +
-      '    <div class="d-flex justify-content-between py-2 border-bottom small"><span>Tahap 1 · Guru Mapel (Maks 3x)</span><strong class="font-mono">' + esc(sc.GURU_MAPEL || 0) + '</strong></div>' +
-      '    <div class="d-flex justify-content-between py-2 border-bottom small"><span>Tahap 2 · Wali Kelas (Maks 3x)</span><strong class="font-mono">' + esc(sc.WALI_KELAS || 0) + '</strong></div>' +
-      '    <div class="d-flex justify-content-between py-2 border-bottom small"><span>Tahap 3 · Guru BK (Maks 3x)</span><strong class="font-mono">' + esc(sc.GURU_BK || 0) + '</strong></div>' +
-      '    <div class="d-flex justify-content-between py-2 border-bottom small"><span>Tahap 4 · Kepala Madrasah</span><strong class="font-mono">' + esc(sc.KEPALA_MADRASAH || 0) + '</strong></div>' +
-      '    <div class="d-flex justify-content-between py-2 small"><span>Selesai Ditangani</span><strong class="font-mono text-success">' + esc(sc.SELESAI || 0) + '</strong></div>' +
-      '  </div></div>' +
+      '  <div class="col-lg-7"><div class="surface-card p-4 h-100 d-flex flex-column justify-content-between"><div><h2 class="h6 fw-bold mb-1">Tren Kehadiran 7 Hari Terakhir</h2><div class="small text-secondary mb-3">Hadir (Aksen Utama) · Izin/Sakit (Biru) · Alpa (Merah)</div></div><div class="my-auto">' + trendSvg + '</div></div></div>' +
+      '  <div class="col-lg-5"><div class="surface-card p-4 h-100"><h2 class="h6 fw-bold mb-2">Sebaran Tahap Pembinaan Berjenjang</h2>' + stageRowsHtml + '</div></div>' +
       '</div>' +
       '<div class="surface-card overflow-hidden">' +
-      '  <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center"><h2 class="h6 fw-bold mb-0">Antrean Kasus Pelanggaran Aktif</h2><button type="button" class="btn btn-sm btn-light border" id="btn-dash-all-cases">Buka Modul Pembinaan</button></div>' +
+      '  <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2"><h2 class="h6 fw-bold mb-0">Antrean Kasus Pelanggaran Aktif</h2><button type="button" class="btn btn-sm btn-light border" id="btn-dash-all-cases">Buka Modul Pembinaan</button></div>' +
       '  <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Siswa</th><th>Kriteria Pelanggaran</th><th>Tahap Saat Ini</th><th>Hitungan Penanganan</th><th class="text-end">Aksi</th></tr></thead><tbody>' + queueRows + '</tbody></table></div>' +
       '</div>';
 
@@ -2307,31 +2390,58 @@
         return Math.max(m, t.hadir + t.izin_sakit + t.alpa);
       }, 0)
     );
-    const w = 540;
-    const h = 180;
-    const padB = 26;
-    const plotH = h - padB - 10;
+    const w = 560;
+    const h = 196;
+    const padT = 20;
+    const padB = 28;
+    const plotH = h - padT - padB;
     const colW = w / Math.max(1, trend.length);
+    const baseY = h - padB;
+    const gridLines = [0.25, 0.5, 0.75, 1]
+      .map(function (ratio) {
+        const gy = (baseY - plotH * ratio).toFixed(1);
+        return '<line x1="0" y1="' + gy + '" x2="' + w + '" y2="' + gy + '" stroke="var(--border-subtle)" stroke-dasharray="3 4"/>';
+      })
+      .join('');
     let rects = '';
     trend.forEach(function (t, i) {
       const cx = i * colW + colW / 2;
-      const bw = 28;
+      const bw = 30;
       const x = cx - bw / 2;
+      const total = t.hadir + t.izin_sakit + t.alpa;
       const hh = (t.hadir / maxVal) * plotH;
       const hi = (t.izin_sakit / maxVal) * plotH;
       const ha = (t.alpa / maxVal) * plotH;
-      const yh = h - padB - hh;
+      const yh = baseY - hh;
       const yi = yh - hi;
       const ya = yi - ha;
+      if (hh > 0) {
+        rects += '<rect x="' + x.toFixed(1) + '" y="' + yh.toFixed(1) + '" width="' + bw + '" height="' + hh.toFixed(1) + '" fill="var(--accent-emerald)" rx="4"/>';
+      }
+      if (hi > 0) {
+        rects += '<rect x="' + x.toFixed(1) + '" y="' + yi.toFixed(1) + '" width="' + bw + '" height="' + hi.toFixed(1) + '" fill="#0284c7" rx="3"/>';
+      }
+      if (ha > 0) {
+        rects += '<rect x="' + x.toFixed(1) + '" y="' + ya.toFixed(1) + '" width="' + bw + '" height="' + ha.toFixed(1) + '" fill="#dc2626" rx="3"/>';
+      }
+      if (total > 0) {
+        rects +=
+          '<text x="' + cx.toFixed(1) + '" y="' + Math.max(12, ya - 5).toFixed(1) + '" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-secondary)" font-family="JetBrains Mono, monospace">' +
+          esc(total) +
+          '</text>';
+      }
       rects +=
-        '<rect x="' + x + '" y="' + yh + '" width="' + bw + '" height="' + hh + '" fill="#047857" rx="2"/>' +
-        '<rect x="' + x + '" y="' + yi + '" width="' + bw + '" height="' + hi + '" fill="#0369a1" rx="2"/>' +
-        '<rect x="' + x + '" y="' + ya + '" width="' + bw + '" height="' + ha + '" fill="#b91c1c" rx="2"/>' +
-        '<text x="' + cx + '" y="' + (h - 6) + '" text-anchor="middle" font-size="10.5" fill="#64748b" font-family="JetBrains Mono, monospace">' +
+        '<text x="' + cx.toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" font-size="10.5" fill="var(--text-secondary)" font-family="JetBrains Mono, monospace">' +
         esc(t.date.slice(8, 10) + '/' + t.date.slice(5, 7)) +
         '</text>';
     });
-    return '<svg viewBox="0 0 ' + w + ' ' + h + '" class="w-100" style="max-height:200px;"><line x1="0" y1="' + (h - padB) + '" x2="' + w + '" y2="' + (h - padB) + '" stroke="#e2e8f0"/>' + rects + '</svg>';
+    return (
+      '<svg viewBox="0 0 ' + w + ' ' + h + '" class="w-100" style="max-height:210px;">' +
+      gridLines +
+      '<line x1="0" y1="' + baseY + '" x2="' + w + '" y2="' + baseY + '" stroke="var(--border-strong)"/>' +
+      rects +
+      '</svg>'
+    );
   }
 
   // ===========================================================================
