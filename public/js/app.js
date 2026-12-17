@@ -117,8 +117,13 @@
       tab: 'students',
       studentStatus: 'AKTIF',
       studentClassId: 'ALL',
+      studentSearch: '',
       classGradeFilter: 'ALL',
       promClassFilter: 'ALL',
+      promSearch: '',
+      userSearch: '',
+      subjectSearch: '',
+      assignSearch: '',
       selectedPromotions: new Set(),
       editingJournalCatId: null,
     },
@@ -716,8 +721,11 @@
       state.dbMode = status.dbMode || 'preview';
       state.settings = status.settings || {};
       applyBrandLogos();
-      document.getElementById('auth-db-mode').textContent =
-        state.dbMode === 'mysql' ? 'MySQL Terhubung' : 'Mode Preview Lokal';
+      const dbModeEl = document.getElementById('auth-db-mode');
+      if (dbModeEl) {
+        dbModeEl.textContent =
+          state.dbMode === 'mysql' ? 'MySQL Terhubung' : 'Mode Preview Lokal';
+      }
       showAuthScreen(status.needsSetup);
     } catch (err) {
       showAuthScreen(false);
@@ -2134,11 +2142,10 @@
     syncAdminSidebarHighlight();
     const primaryBtn = document.getElementById('btn-primary-context');
     if (primaryBtn) {
-      const hidePrimary = isAdmin && viewName !== 'master';
+      const hidePrimary = isAdmin || viewName === 'master';
       primaryBtn.classList.toggle('d-none', hidePrimary);
     }
-    document.getElementById('btn-primary-context-label').textContent =
-      viewName === 'master' ? 'Tambah Siswa' : 'Catat Pelanggaran';
+    document.getElementById('btn-primary-context-label').textContent = 'Catat Pelanggaran';
     renderCurrentView();
   }
 
@@ -5530,9 +5537,16 @@
 
     if (tab === 'students') {
       const stuClassFilter = state.master.studentClassId || 'ALL';
+      const stuQuery = (state.master.studentSearch || '').trim().toLowerCase();
       const filtered = state.students.filter(function (s) {
         if (s.status !== state.master.studentStatus) return false;
         if (stuClassFilter !== 'ALL' && Number(s.class_id) !== Number(stuClassFilter)) return false;
+        if (stuQuery) {
+          const matchName = String(s.full_name || '').toLowerCase().includes(stuQuery);
+          const matchNis = String(s.nis || '').toLowerCase().includes(stuQuery);
+          const matchParent = String(s.parent_name || '').toLowerCase().includes(stuQuery);
+          if (!matchName && !matchNis && !matchParent) return false;
+        }
         return true;
       });
       const stuClsOpts =
@@ -5549,24 +5563,28 @@
               '</option>'
           )
           .join('');
-      const rows = filtered.length
-        ? filtered
-            .map(function (s) {
-              return (
-                '<tr>' +
-                '<td class="font-mono">' + esc(s.nis) + '</td>' +
-                '<td class="fw-semibold">' + esc(s.full_name) + '</td>' +
-                '<td>' + esc(s.class_name) + '</td>' +
-                '<td><span class="status-mark mark-neutral">' + esc(s.status) + (s.graduation_year ? ' ' + s.graduation_year : '') + '</span></td>' +
-                '<td class="small text-secondary">' + esc(s.parent_name || '-') + '</td>' +
-                '<td class="text-end text-nowrap">' +
-                '<button type="button" class="btn btn-sm btn-light border btn-edit-stu" data-id="' + s.id + '">Edit</button>' +
-                ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-stu" data-id="' + s.id + '" data-name="' + esc(s.full_name) + '"><i class="bi bi-trash"></i></button>' +
-                '</td></tr>'
-              );
-            })
-            .join('')
-        : '<tr><td colspan="6" class="text-center py-4 text-secondary small">Belum ada data siswa sesuai filter status dan kelas ini. Gunakan tombol "+ Tambah Siswa" atau impor Excel di bawah.</td></tr>';
+      const buildStudentRowsHtml = function (list) {
+        if (!list.length) {
+          return '<tr><td colspan="6" class="text-center py-4 text-secondary small">Belum ada data siswa yang sesuai dengan filter atau pencarian.</td></tr>';
+        }
+        return list
+          .map(function (s) {
+            return (
+              '<tr>' +
+              '<td class="font-mono">' + esc(s.nis) + '</td>' +
+              '<td class="fw-semibold">' + esc(s.full_name) + '</td>' +
+              '<td>' + esc(s.class_name) + '</td>' +
+              '<td><span class="status-mark mark-neutral">' + esc(s.status) + (s.graduation_year ? ' ' + s.graduation_year : '') + '</span></td>' +
+              '<td class="small text-secondary">' + esc(s.parent_name || '-') + '</td>' +
+              '<td class="text-end text-nowrap">' +
+              '<button type="button" class="btn btn-sm btn-light border btn-edit-stu" data-id="' + s.id + '">Edit</button>' +
+              ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-stu" data-id="' + s.id + '" data-name="' + esc(s.full_name) + '"><i class="bi bi-trash"></i></button>' +
+              '</td></tr>'
+            );
+          })
+          .join('');
+      };
+      const rows = buildStudentRowsHtml(filtered);
 
       html =
         '<div class="surface-card overflow-hidden mb-3">' +
@@ -5574,11 +5592,17 @@
         '    <div class="d-flex flex-wrap align-items-center gap-2">' +
         '      <select id="ms-status" class="form-select form-select-sm" style="width:auto;"><option value="AKTIF"' + (state.master.studentStatus === 'AKTIF' ? ' selected' : '') + '>Siswa Aktif</option><option value="ALUMNI"' + (state.master.studentStatus === 'ALUMNI' ? ' selected' : '') + '>Alumni</option><option value="PINDAH"' + (state.master.studentStatus === 'PINDAH' ? ' selected' : '') + '>Pindah</option></select>' +
         '      <select id="ms-class" class="form-select form-select-sm" style="width:auto;" aria-label="Filter Siswa Berdasarkan Kelas">' + stuClsOpts + '</select>' +
-        '      <span class="small text-secondary font-mono">' + filtered.length + ' data</span>' +
+        '      <span id="ms-count" class="small text-secondary font-mono">' + filtered.length + ' data</span>' +
         '    </div>' +
-        '    <button type="button" id="btn-ms-add-stu" class="btn btn-sm btn-emerald">+ Tambah Siswa</button>' +
+        '    <div class="d-flex flex-wrap align-items-center gap-2">' +
+        '      <div class="input-group input-group-sm" style="width:270px;max-width:100%;">' +
+        '        <span class="input-group-text bg-light border-end-0 text-secondary"><i class="bi bi-search"></i></span>' +
+        '        <input type="search" id="ms-search" class="form-control border-start-0" placeholder="Cari nama, NIS, orang tua..." value="' + esc(state.master.studentSearch || '') + '" aria-label="Cari Siswa" />' +
+        '      </div>' +
+        '      <button type="button" id="btn-ms-add-stu" class="btn btn-sm btn-emerald text-nowrap">+ Tambah Siswa</button>' +
+        '    </div>' +
         '  </div>' +
-        '  <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>NIS</th><th>Nama Siswa</th><th>Kelas</th><th>Status</th><th>Orang Tua</th><th class="text-end">Aksi</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        '  <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>NIS</th><th>Nama Siswa</th><th>Kelas</th><th>Status</th><th>Orang Tua</th><th class="text-end">Aksi</th></tr></thead><tbody id="ms-tbody">' + rows + '</tbody></table></div>' +
         '</div>' +
         '<div class="row g-3">' +
         '  <div class="col-lg-12">' +
@@ -5594,12 +5618,23 @@
         '</div>';
     } else if (tab === 'promotions') {
       const promFilter = state.master.promClassFilter || 'ALL';
+      const promQuery = (state.master.promSearch || '').trim().toLowerCase();
+      const matchesPromSearch = function (s) {
+        if (!promQuery) return true;
+        return (
+          String(s.full_name || '').toLowerCase().includes(promQuery) ||
+          String(s.nis || '').toLowerCase().includes(promQuery)
+        );
+      };
       const activeStudents = state.students.filter(function (s) {
         if (s.status !== 'AKTIF') return false;
-        if (promFilter === 'ALL') return true;
-        return Number(s.class_id) === Number(promFilter);
+        if (promFilter !== 'ALL' && Number(s.class_id) !== Number(promFilter)) return false;
+        return matchesPromSearch(s);
       });
-      const alumniAndMoved = state.students.filter((s) => s.status === 'ALUMNI' || s.status === 'PINDAH');
+      const alumniAndMoved = state.students.filter(function (s) {
+        if (s.status !== 'ALUMNI' && s.status !== 'PINDAH') return false;
+        return matchesPromSearch(s);
+      });
       const clsFilterOpts =
         '<option value="ALL"' + (promFilter === 'ALL' ? ' selected' : '') + '>Semua Kelas (' + state.students.filter((s) => s.status === 'AKTIF').length + ' aktif)</option>' +
         state.classes
@@ -5631,7 +5666,7 @@
               );
             })
             .join('')
-        : '<tr><td colspan="5" class="text-center py-4 text-secondary small">Belum ada siswa aktif pada filter kelas ini.</td></tr>';
+        : '<tr><td colspan="5" class="text-center py-4 text-secondary small">Belum ada siswa aktif sesuai filter atau pencarian ini.</td></tr>';
 
       const alumniRows = alumniAndMoved.length
         ? alumniAndMoved
@@ -5647,7 +5682,7 @@
               );
             })
             .join('')
-        : '<tr><td colspan="5" class="text-center py-3 text-secondary small">Belum ada data Alumni atau Siswa Pindah.</td></tr>';
+        : '<tr><td colspan="5" class="text-center py-3 text-secondary small">Belum ada data Alumni atau Siswa Pindah sesuai pencarian.</td></tr>';
 
       const hRes = await api.request('/students-history');
       const hList = hRes.history || [];
@@ -5678,16 +5713,22 @@
         '  <div class="col-lg-7">' +
         '    <div class="surface-card overflow-hidden h-100">' +
         '      <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">' +
-        '        <div class="d-flex align-items-center gap-2">' +
+        '        <div class="d-flex flex-wrap align-items-center gap-2">' +
         '          <span class="fw-semibold">Pilih Siswa untuk Kenaikan / Kelulusan</span>' +
         '          <select id="prom-class-filter" class="form-select form-select-sm" style="width:auto;">' + clsFilterOpts + '</select>' +
         '        </div>' +
-        '        <div class="d-flex gap-1">' +
-        '          <button type="button" id="btn-prom-select-all" class="btn btn-sm btn-light border">Pilih Semua</button>' +
-        '          <button type="button" id="btn-prom-clear" class="btn btn-sm btn-light border">Kosongkan</button>' +
+        '        <div class="d-flex flex-wrap align-items-center gap-2">' +
+        '          <div class="input-group input-group-sm" style="width:220px;max-width:100%;">' +
+        '            <span class="input-group-text bg-light border-end-0 text-secondary"><i class="bi bi-search"></i></span>' +
+        '            <input type="search" id="prom-search" class="form-control border-start-0" placeholder="Cari nama / NIS..." value="' + esc(state.master.promSearch || '') + '" aria-label="Cari Siswa Kenaikan dan Alumni" />' +
+        '          </div>' +
+        '          <div class="d-flex gap-1">' +
+        '            <button type="button" id="btn-prom-select-all" class="btn btn-sm btn-light border">Pilih Semua</button>' +
+        '            <button type="button" id="btn-prom-clear" class="btn btn-sm btn-light border">Kosongkan</button>' +
+        '          </div>' +
         '        </div>' +
         '      </div>' +
-        '      <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Pilih</th><th>NIS</th><th>Nama Siswa</th><th>Kelas Asal</th><th>Tahun Masuk</th></tr></thead><tbody>' + promRows + '</tbody></table></div>' +
+        '      <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Pilih</th><th>NIS</th><th>Nama Siswa</th><th>Kelas Asal</th><th>Tahun Masuk</th></tr></thead><tbody id="prom-tbody">' + promRows + '</tbody></table></div>' +
         '    </div>' +
         '  </div>' +
         '  <div class="col-lg-5">' +
@@ -5714,8 +5755,8 @@
         '      <button type="button" id="btn-run-prom" class="btn btn-sm btn-emerald w-100">Proses Siswa Terpilih</button>' +
         '    </div>' +
         '    <div class="surface-card overflow-hidden">' +
-        '      <div class="p-3 border-bottom fw-semibold">Daftar Alumni &amp; Siswa Pindah (' + alumniAndMoved.length + ')</div>' +
-        '      <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>NIS</th><th>Nama</th><th>Kelas Terakhir</th><th>Status</th><th>Orang Tua</th></tr></thead><tbody>' + alumniRows + '</tbody></table></div>' +
+        '      <div class="p-3 border-bottom fw-semibold">Daftar Alumni &amp; Siswa Pindah (<span id="prom-alumni-count" class="font-mono">' + alumniAndMoved.length + '</span>)</div>' +
+        '      <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>NIS</th><th>Nama</th><th>Kelas Terakhir</th><th>Status</th><th>Orang Tua</th></tr></thead><tbody id="prom-alumni-tbody">' + alumniRows + '</tbody></table></div>' +
         '    </div>' +
         '  </div>' +
         '</div>' +
@@ -5726,9 +5767,15 @@
       const [uRes, subjRes] = await Promise.all([api.request('/users'), api.request('/subjects')]);
       state.users = uRes.users || [];
       state.subjects = subjRes.subjects || state.subjects || [];
-      const gtkUsers = state.users.filter(function (u) {
+      const userQuery = (state.master.userSearch || '').trim().toLowerCase();
+      const allGtkUsers = state.users.filter(function (u) {
         return !Array.isArray(u.roles) || !u.roles.includes('ADMIN');
       });
+      const gtkUsers = userQuery
+        ? allGtkUsers.filter(function (u) {
+            return String(u.full_name || '').toLowerCase().includes(userQuery);
+          })
+        : allGtkUsers;
       const classNameMap = {};
       state.classes.forEach(function (c) {
         classNameMap[Number(c.id)] = c.name;
@@ -5737,59 +5784,63 @@
       state.subjects.forEach(function (s) {
         subjectNameMap[Number(s.id)] = s.name;
       });
-      const uRows = gtkUsers.length
-        ? gtkUsers
-            .map(function (u) {
-              const isSelf = state.user && Number(u.id) === Number(state.user.id);
-              const isKepmad = Array.isArray(u.roles) && u.roles.includes('KEPALA_MADRASAH');
-              const isMapel = Array.isArray(u.roles) && u.roles.includes('GURU_MAPEL');
-              const assignedNames =
-                !isKepmad && Array.isArray(u.assigned_class_ids)
-                  ? u.assigned_class_ids.map((cid) => classNameMap[Number(cid)]).filter(Boolean)
-                  : [];
-              const assignedSubjectNames =
-                isMapel && Array.isArray(u.assigned_subject_ids)
-                  ? u.assigned_subject_ids.map((sid) => subjectNameMap[Number(sid)]).filter(Boolean)
-                  : [];
-              const classMeta = assignedNames.length
-                ? '<div class="text-secondary mt-1" style="font-size:0.74rem;">Kelas ampu: ' + esc(assignedNames.join(', ')) + '</div>'
-                : '';
-              const subjectMeta = assignedSubjectNames.length
-                ? '<div class="text-secondary mt-1" style="font-size:0.74rem;">Mapel ampu: ' + esc(assignedSubjectNames.join(', ')) + '</div>'
-                : '';
-              const delBtn = isSelf
-                ? ''
-                : ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-usr" data-id="' +
-                  u.id +
-                  '" data-name="' +
-                  esc(u.full_name) +
-                  '" title="Hapus Pengguna"><i class="bi bi-trash"></i></button>';
-              return (
-                '<tr><td class="font-mono">' +
-                esc(u.username) +
-                '</td><td class="fw-semibold">' +
+      const buildUserRowsHtml = function (list) {
+        if (!list.length) {
+          return '<tr><td colspan="5" class="text-center py-4 text-secondary small">Belum ada akun GTK yang sesuai dengan pencarian.</td></tr>';
+        }
+        return list
+          .map(function (u) {
+            const isSelf = state.user && Number(u.id) === Number(state.user.id);
+            const isKepmad = Array.isArray(u.roles) && u.roles.includes('KEPALA_MADRASAH');
+            const isMapel = Array.isArray(u.roles) && u.roles.includes('GURU_MAPEL');
+            const assignedNames =
+              !isKepmad && Array.isArray(u.assigned_class_ids)
+                ? u.assigned_class_ids.map((cid) => classNameMap[Number(cid)]).filter(Boolean)
+                : [];
+            const assignedSubjectNames =
+              isMapel && Array.isArray(u.assigned_subject_ids)
+                ? u.assigned_subject_ids.map((sid) => subjectNameMap[Number(sid)]).filter(Boolean)
+                : [];
+            const classMeta = assignedNames.length
+              ? '<div class="text-secondary mt-1" style="font-size:0.74rem;">Kelas ampu: ' + esc(assignedNames.join(', ')) + '</div>'
+              : '';
+            const subjectMeta = assignedSubjectNames.length
+              ? '<div class="text-secondary mt-1" style="font-size:0.74rem;">Mapel ampu: ' + esc(assignedSubjectNames.join(', ')) + '</div>'
+              : '';
+            const delBtn = isSelf
+              ? ''
+              : ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-usr" data-id="' +
+                u.id +
+                '" data-name="' +
                 esc(u.full_name) +
-                '</td><td class="small">' +
-                esc(formatRoles(u.roles)) +
-                classMeta +
-                subjectMeta +
-                '</td><td><span class="status-mark ' +
-                (u.is_active ? 'mark-success' : 'mark-neutral') +
-                '">' +
-                (u.is_active ? 'Aktif' : 'Nonaktif') +
-                '</span></td>' +
-                '<td class="text-end text-nowrap"><button type="button" class="btn btn-sm btn-light border btn-edit-usr" data-id="' +
-                u.id +
-                '">Edit Peran</button> ' +
-                '<button type="button" class="btn btn-sm btn-light border btn-reset-pw" data-id="' +
-                u.id +
-                '"><i class="bi bi-key me-1"></i>Reset Sandi</button>' +
-                delBtn +
-                '</td></tr>'
-              );
-            })
-            .join('')
-        : '<tr><td colspan="5" class="text-center py-4 text-secondary small">Belum ada akun GTK (Guru / Wali Kelas / Guru BK / Kepala Madrasah) terdaftar.</td></tr>';
+                '" title="Hapus Pengguna"><i class="bi bi-trash"></i></button>';
+            return (
+              '<tr><td class="font-mono">' +
+              esc(u.username) +
+              '</td><td class="fw-semibold">' +
+              esc(u.full_name) +
+              '</td><td class="small">' +
+              esc(formatRoles(u.roles)) +
+              classMeta +
+              subjectMeta +
+              '</td><td><span class="status-mark ' +
+              (u.is_active ? 'mark-success' : 'mark-neutral') +
+              '">' +
+              (u.is_active ? 'Aktif' : 'Nonaktif') +
+              '</span></td>' +
+              '<td class="text-end text-nowrap"><button type="button" class="btn btn-sm btn-light border btn-edit-usr" data-id="' +
+              u.id +
+              '">Edit Peran</button> ' +
+              '<button type="button" class="btn btn-sm btn-light border btn-reset-pw" data-id="' +
+              u.id +
+              '"><i class="bi bi-key me-1"></i>Reset Sandi</button>' +
+              delBtn +
+              '</td></tr>'
+            );
+          })
+          .join('');
+      };
+      const uRows = buildUserRowsHtml(gtkUsers);
 
       const roleCheckboxes = Object.keys(GTK_ROLE_LABELS)
         .map(
@@ -5852,7 +5903,16 @@
         '  </button>' +
         '</div>' +
         '<div class="row g-3">' +
-        '  <div class="col-lg-7"><div class="surface-card overflow-hidden"><div class="p-3 border-bottom fw-semibold">Daftar Pengguna GTK (Multi-Peran)</div><div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Username</th><th>Nama</th><th>Peran &amp; Ampuan</th><th>Status</th><th class="text-end">Aksi</th></tr></thead><tbody>' + uRows + '</tbody></table></div></div></div>' +
+        '  <div class="col-lg-7"><div class="surface-card overflow-hidden">' +
+        '    <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+        '      <div class="fw-semibold">Daftar Pengguna GTK (<span id="mu-count" class="font-mono">' + gtkUsers.length + '</span>)</div>' +
+        '      <div class="input-group input-group-sm" style="width:240px;max-width:100%;">' +
+        '        <span class="input-group-text bg-light border-end-0 text-secondary"><i class="bi bi-search"></i></span>' +
+        '        <input type="search" id="mu-search" class="form-control border-start-0" placeholder="Cari nama pengguna..." value="' + esc(state.master.userSearch || '') + '" aria-label="Cari Pengguna GTK" />' +
+        '      </div>' +
+        '    </div>' +
+        '    <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Username</th><th>Nama</th><th>Peran &amp; Ampuan</th><th>Status</th><th class="text-end">Aksi</th></tr></thead><tbody id="mu-tbody">' + uRows + '</tbody></table></div>' +
+        '  </div></div>' +
         '  <div class="col-lg-5">' +
         '    <div class="surface-card p-3 mb-3"><h3 class="h6 fw-bold mb-3">Tambah Pengguna GTK Baru</h3><form id="form-new-user">' +
         '      <div class="row g-2 mb-2"><div class="col-6"><input type="text" id="nu-user" class="form-control form-control-sm" placeholder="Username/NIP" required minlength="3"/></div><div class="col-6"><input type="text" id="nu-name" class="form-control form-control-sm" placeholder="Nama Lengkap" required minlength="3"/></div></div>' +
@@ -6001,8 +6061,18 @@
             .join('')
         : '<div class="col-12 text-secondary small">Belum ada kelas terdaftar.</div>';
 
-      const aRows = state.assignments.length
-        ? state.assignments
+      const assignQuery = (state.master.assignSearch || '').trim().toLowerCase();
+      const filteredAssignments = assignQuery
+        ? state.assignments.filter(function (a) {
+            return (
+              String(a.teacher_name || '').toLowerCase().includes(assignQuery) ||
+              String(a.subject_name || '').toLowerCase().includes(assignQuery)
+            );
+          })
+        : state.assignments;
+
+      const aRows = filteredAssignments.length
+        ? filteredAssignments
             .map(
               (a) =>
                 '<tr><td class="fw-semibold">' +
@@ -6020,10 +6090,21 @@
                 '<td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger btn-del-assign" data-id="' + a.id + '"><i class="bi bi-trash"></i></button></td></tr>'
             )
             .join('')
-        : '<tr><td colspan="6" class="text-center py-3 text-secondary small">Belum ada penugasan jadwal mengajar.</td></tr>';
+        : '<tr><td colspan="6" class="text-center py-3 text-secondary small">Belum ada penugasan jadwal mengajar yang sesuai.</td></tr>';
 
-      const subjRows = state.subjects.length
-        ? state.subjects
+      const subjQuery = (state.master.subjectSearch || '').trim().toLowerCase();
+      const filteredSubjects = subjQuery
+        ? state.subjects.filter(function (s) {
+            return (
+              String(s.name || '').toLowerCase().includes(subjQuery) ||
+              String(s.code || '').toLowerCase().includes(subjQuery) ||
+              String(s.subject_group || '').toLowerCase().includes(subjQuery)
+            );
+          })
+        : state.subjects;
+
+      const subjRows = filteredSubjects.length
+        ? filteredSubjects
             .map(
               (s) =>
                 '<tr><td class="font-mono fw-semibold">' +
@@ -6039,13 +6120,31 @@
                 '" title="Hapus Mata Pelajaran"><i class="bi bi-trash"></i></button></td></tr>'
             )
             .join('')
-        : '<tr><td colspan="4" class="text-center py-3 text-secondary small">Belum ada mata pelajaran. Tambahkan mata pelajaran secara manual pada form di samping.</td></tr>';
+        : '<tr><td colspan="4" class="text-center py-3 text-secondary small">Belum ada mata pelajaran yang sesuai dengan pencarian.</td></tr>';
 
       html =
         '<div class="row g-3">' +
         '  <div class="col-lg-8">' +
-        '    <div class="surface-card overflow-hidden mb-3"><div class="p-3 border-bottom fw-semibold">Daftar Mata Pelajaran (<span class="font-mono">' + state.subjects.length + '</span>)</div><div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Kode</th><th>Nama Mata Pelajaran</th><th>Kelompok</th><th class="text-end">Aksi</th></tr></thead><tbody>' + subjRows + '</tbody></table></div></div>' +
-        '    <div class="surface-card overflow-hidden"><div class="p-3 border-bottom fw-semibold">Penugasan Mapel &amp; Jadwal Fleksibel</div><div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Mapel</th><th>Kelas</th><th>Guru Pengampu</th><th>Jadwal</th><th>Pertemuan</th><th></th></tr></thead><tbody>' + aRows + '</tbody></table></div></div>' +
+        '    <div class="surface-card overflow-hidden mb-3">' +
+        '      <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+        '        <div class="fw-semibold">Daftar Mata Pelajaran (<span id="ms-subj-count" class="font-mono">' + filteredSubjects.length + '</span>)</div>' +
+        '        <div class="input-group input-group-sm" style="width:240px;max-width:100%;">' +
+        '          <span class="input-group-text bg-light border-end-0 text-secondary"><i class="bi bi-search"></i></span>' +
+        '          <input type="search" id="ms-subj-search" class="form-control border-start-0" placeholder="Cari mata pelajaran..." value="' + esc(state.master.subjectSearch || '') + '" aria-label="Cari Mata Pelajaran" />' +
+        '        </div>' +
+        '      </div>' +
+        '      <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Kode</th><th>Nama Mata Pelajaran</th><th>Kelompok</th><th class="text-end">Aksi</th></tr></thead><tbody id="ms-subj-tbody">' + subjRows + '</tbody></table></div>' +
+        '    </div>' +
+        '    <div class="surface-card overflow-hidden">' +
+        '      <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+        '        <div class="fw-semibold">Penugasan Mapel &amp; Jadwal Fleksibel (<span id="ms-assign-count" class="font-mono">' + filteredAssignments.length + '</span>)</div>' +
+        '        <div class="input-group input-group-sm" style="width:260px;max-width:100%;">' +
+        '          <span class="input-group-text bg-light border-end-0 text-secondary"><i class="bi bi-search"></i></span>' +
+        '          <input type="search" id="ms-assign-search" class="form-control border-start-0" placeholder="Cari guru pengampu / mapel..." value="' + esc(state.master.assignSearch || '') + '" aria-label="Cari Penugasan Mapel" />' +
+        '        </div>' +
+        '      </div>' +
+        '      <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Mapel</th><th>Kelas</th><th>Guru Pengampu</th><th>Jadwal</th><th>Pertemuan</th><th></th></tr></thead><tbody id="ms-assign-tbody">' + aRows + '</tbody></table></div>' +
+        '    </div>' +
         '  </div>' +
         '  <div class="col-lg-4"><div class="surface-card p-3 mb-3"><h3 class="h6 fw-bold mb-2">Tambah Jadwal Mengajar</h3><form id="form-new-assign">' +
         '    <div class="mb-2"><label class="form-label small fw-semibold mb-1" for="na-teacher">Guru Pengampu</label><select id="na-teacher" class="form-select form-select-sm">' + uOpts + '</select></div>' +
@@ -6111,7 +6210,7 @@
       html =
         '<div class="row g-3">' +
         '  <div class="col-lg-8"><div class="surface-card overflow-hidden"><div class="p-3 border-bottom fw-semibold">Katalog Master BK &amp; Pelanggaran</div><div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Kode</th><th>Kategori</th><th>Tingkat / Aspek</th><th>Uraian</th><th class="text-end">Aksi</th></tr></thead><tbody>' + bRows + '</tbody></table></div></div></div>' +
-        '  <div class="col-lg-4"><div class="surface-card p-3"><h3 class="h6 fw-bold mb-2">Tambah Katalog BK</h3><form id="form-new-bk"><div class="mb-2"><input type="text" id="nb-code" class="form-control form-control-sm" placeholder="Kode (BK-R09)" required/></div><div class="mb-2"><select id="nb-cat" class="form-select form-select-sm"><option value="PELANGGARAN">Pelanggaran</option><option value="POSITIF">Catatan Positif</option></select></div><div class="mb-2" id="nb-sev-wrap"><select id="nb-sev" class="form-select form-select-sm"><option value="RINGAN">Ringan</option><option value="SEDANG">Sedang</option><option value="BERAT">Berat</option><option value="POSITIF">Positif</option></select></div><div class="mb-2 d-none" id="nb-aspect-wrap"><select id="nb-aspect" class="form-select form-select-sm"><option value="SOSIAL">Aspek: Sosial</option><option value="ORGANISASI">Aspek: Organisasi</option><option value="KERAJINAN">Aspek: Kerajinan</option><option value="KETERTIBAN">Aspek: Ketertiban</option></select></div><div class="mb-3"><input type="text" id="nb-title" class="form-control form-control-sm" placeholder="Uraian kriteria" required/></div><button type="submit" class="btn btn-sm btn-emerald w-100">Simpan Katalog</button></form></div></div>' +
+        '  <div class="col-lg-4"><div class="surface-card p-3"><h3 class="h6 fw-bold mb-2">Tambah Katalog BK</h3><form id="form-new-bk"><div class="mb-2"><input type="text" id="nb-code" class="form-control form-control-sm" placeholder="Kode (BK-R09)" required/></div><div class="mb-2"><select id="nb-cat" class="form-select form-select-sm"><option value="PELANGGARAN">Pelanggaran</option><option value="POSITIF">Catatan Positif</option></select></div><div class="mb-2" id="nb-sev-wrap"><select id="nb-sev" class="form-select form-select-sm"><option value="RINGAN">Ringan</option><option value="SEDANG">Sedang</option><option value="BERAT">Berat</option></select></div><div class="mb-2 d-none" id="nb-aspect-wrap"><select id="nb-aspect" class="form-select form-select-sm"><option value="SOSIAL">Aspek: Sosial</option><option value="ORGANISASI">Aspek: Organisasi</option><option value="KERAJINAN">Aspek: Kerajinan</option><option value="KETERTIBAN">Aspek: Ketertiban</option></select></div><div class="mb-3"><input type="text" id="nb-title" class="form-control form-control-sm" placeholder="Uraian kriteria" required/></div><button type="submit" class="btn btn-sm btn-emerald w-100">Simpan Katalog</button></form></div></div>' +
         '</div>';
     } else if (tab === 'journal-categories') {
       const jcList = state.journalCategories || [];
@@ -6246,6 +6345,66 @@
     });
 
     if (tab === 'students') {
+      function bindStudentRowActions() {
+        container.querySelectorAll('.btn-edit-stu').forEach(function (b) {
+          b.addEventListener('click', function () {
+            const st = state.students.find((x) => x.id === Number(b.getAttribute('data-id')));
+            if (st) openStudentModal(st);
+          });
+        });
+        container.querySelectorAll('.btn-del-stu').forEach(function (b) {
+          b.addEventListener('click', function () {
+            const id = b.getAttribute('data-id');
+            showConfirm('Hapus Siswa', 'Hapus permanen "' + b.getAttribute('data-name') + '"?', async function () {
+              await api.request('/students/' + id, { method: 'DELETE' });
+              showToast('Siswa dihapus.', 'success');
+              await loadReferenceData();
+              renderMaster(container);
+            });
+          });
+        });
+      }
+
+      function refreshStudentRowsLive() {
+        const stuClassFilter = state.master.studentClassId || 'ALL';
+        const q = (state.master.studentSearch || '').trim().toLowerCase();
+        const list = state.students.filter(function (s) {
+          if (s.status !== state.master.studentStatus) return false;
+          if (stuClassFilter !== 'ALL' && Number(s.class_id) !== Number(stuClassFilter)) return false;
+          if (q) {
+            const matchName = String(s.full_name || '').toLowerCase().includes(q);
+            const matchNis = String(s.nis || '').toLowerCase().includes(q);
+            const matchParent = String(s.parent_name || '').toLowerCase().includes(q);
+            if (!matchName && !matchNis && !matchParent) return false;
+          }
+          return true;
+        });
+        const countEl = document.getElementById('ms-count');
+        if (countEl) countEl.textContent = list.length + ' data';
+        const tbodyEl = document.getElementById('ms-tbody');
+        if (tbodyEl) {
+          tbodyEl.innerHTML = list.length
+            ? list
+                .map(function (s) {
+                  return (
+                    '<tr>' +
+                    '<td class="font-mono">' + esc(s.nis) + '</td>' +
+                    '<td class="fw-semibold">' + esc(s.full_name) + '</td>' +
+                    '<td>' + esc(s.class_name) + '</td>' +
+                    '<td><span class="status-mark mark-neutral">' + esc(s.status) + (s.graduation_year ? ' ' + s.graduation_year : '') + '</span></td>' +
+                    '<td class="small text-secondary">' + esc(s.parent_name || '-') + '</td>' +
+                    '<td class="text-end text-nowrap">' +
+                    '<button type="button" class="btn btn-sm btn-light border btn-edit-stu" data-id="' + s.id + '">Edit</button>' +
+                    ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-stu" data-id="' + s.id + '" data-name="' + esc(s.full_name) + '"><i class="bi bi-trash"></i></button>' +
+                    '</td></tr>'
+                  );
+                })
+                .join('')
+            : '<tr><td colspan="6" class="text-center py-4 text-secondary small">Belum ada data siswa yang sesuai dengan filter atau pencarian.</td></tr>';
+          bindStudentRowActions();
+        }
+      }
+
       document.getElementById('ms-status').addEventListener('change', function (e) {
         state.master.studentStatus = e.target.value;
         renderMaster(container);
@@ -6257,29 +6416,20 @@
           renderMaster(container);
         });
       }
+      const msSearchEl = document.getElementById('ms-search');
+      if (msSearchEl) {
+        msSearchEl.addEventListener('input', function (e) {
+          state.master.studentSearch = e.target.value || '';
+          refreshStudentRowsLive();
+        });
+      }
       const addStuBtn = document.getElementById('btn-ms-add-stu');
       if (addStuBtn) {
         addStuBtn.addEventListener('click', function () {
           openStudentModal(null);
         });
       }
-      container.querySelectorAll('.btn-edit-stu').forEach(function (b) {
-        b.addEventListener('click', function () {
-          const st = state.students.find((x) => x.id === Number(b.getAttribute('data-id')));
-          if (st) openStudentModal(st);
-        });
-      });
-      container.querySelectorAll('.btn-del-stu').forEach(function (b) {
-        b.addEventListener('click', function () {
-          const id = b.getAttribute('data-id');
-          showConfirm('Hapus Siswa', 'Hapus permanen "' + b.getAttribute('data-name') + '"?', async function () {
-            await api.request('/students/' + id, { method: 'DELETE' });
-            showToast('Siswa dihapus.', 'success');
-            await loadReferenceData();
-            renderMaster(container);
-          });
-        });
-      });
+      bindStudentRowActions();
     } else if (tab === 'promotions') {
       const classById = new Map(state.classes.map((c) => [Number(c.id), c]));
 
@@ -6429,12 +6579,91 @@
         }
       }
 
+      function bindPromCheckboxes() {
+        container.querySelectorAll('.stu-prom-cb').forEach(function (cb) {
+          cb.addEventListener('change', function () {
+            const id = Number(cb.value);
+            if (cb.checked) state.master.selectedPromotions.add(id);
+            else state.master.selectedPromotions.delete(id);
+            syncPromotionsFormUI();
+          });
+        });
+      }
+
+      function refreshPromotionRowsLive() {
+        const pf = state.master.promClassFilter || 'ALL';
+        const pq = (state.master.promSearch || '').trim().toLowerCase();
+        const matchFn = function (s) {
+          if (!pq) return true;
+          return (
+            String(s.full_name || '').toLowerCase().includes(pq) ||
+            String(s.nis || '').toLowerCase().includes(pq)
+          );
+        };
+        const activeList = state.students.filter(function (s) {
+          if (s.status !== 'AKTIF') return false;
+          if (pf !== 'ALL' && Number(s.class_id) !== Number(pf)) return false;
+          return matchFn(s);
+        });
+        const alumniList = state.students.filter(function (s) {
+          if (s.status !== 'ALUMNI' && s.status !== 'PINDAH') return false;
+          return matchFn(s);
+        });
+        const promTbody = document.getElementById('prom-tbody');
+        if (promTbody) {
+          promTbody.innerHTML = activeList.length
+            ? activeList
+                .map(function (s) {
+                  const checked = state.master.selectedPromotions.has(s.id) ? ' checked' : '';
+                  return (
+                    '<tr>' +
+                    '<td><input type="checkbox" class="form-check-input stu-prom-cb" value="' + s.id + '"' + checked + ' /></td>' +
+                    '<td class="font-mono">' + esc(s.nis) + '</td>' +
+                    '<td class="fw-semibold">' + esc(s.full_name) + '</td>' +
+                    '<td>' + esc(s.class_name) + '</td>' +
+                    '<td class="font-mono small">' + esc(s.entry_year || '-') + '</td>' +
+                    '</tr>'
+                  );
+                })
+                .join('')
+            : '<tr><td colspan="5" class="text-center py-4 text-secondary small">Belum ada siswa aktif sesuai filter atau pencarian ini.</td></tr>';
+          bindPromCheckboxes();
+        }
+        const alumniCountEl = document.getElementById('prom-alumni-count');
+        if (alumniCountEl) alumniCountEl.textContent = String(alumniList.length);
+        const alumniTbody = document.getElementById('prom-alumni-tbody');
+        if (alumniTbody) {
+          alumniTbody.innerHTML = alumniList.length
+            ? alumniList
+                .map(function (s) {
+                  return (
+                    '<tr>' +
+                    '<td class="font-mono">' + esc(s.nis) + '</td>' +
+                    '<td class="fw-semibold">' + esc(s.full_name) + '</td>' +
+                    '<td>' + esc(s.class_name) + '</td>' +
+                    '<td><span class="status-mark ' + (s.status === 'ALUMNI' ? 'mark-success' : 'mark-warning') + '">' + esc(s.status) + (s.graduation_year ? ' · ' + esc(s.graduation_year) : '') + '</span></td>' +
+                    '<td class="small text-secondary">' + esc(s.parent_name || '-') + '</td>' +
+                    '</tr>'
+                  );
+                })
+                .join('')
+            : '<tr><td colspan="5" class="text-center py-3 text-secondary small">Belum ada data Alumni atau Siswa Pindah sesuai pencarian.</td></tr>';
+        }
+      }
+
       const promFilterEl = document.getElementById('prom-class-filter');
       if (promFilterEl) {
         promFilterEl.addEventListener('change', function (e) {
           state.master.promClassFilter = e.target.value || 'ALL';
           state.master.selectedPromotions.clear();
           renderMaster(container);
+        });
+      }
+      const promSearchEl = document.getElementById('prom-search');
+      if (promSearchEl) {
+        promSearchEl.addEventListener('input', function (e) {
+          state.master.promSearch = e.target.value || '';
+          refreshPromotionRowsLive();
         });
       }
       const promTypeEl = document.getElementById('prom-type');
@@ -6461,14 +6690,7 @@
           syncPromotionsFormUI();
         });
       }
-      container.querySelectorAll('.stu-prom-cb').forEach(function (cb) {
-        cb.addEventListener('change', function () {
-          const id = Number(cb.value);
-          if (cb.checked) state.master.selectedPromotions.add(id);
-          else state.master.selectedPromotions.delete(id);
-          syncPromotionsFormUI();
-        });
-      });
+      bindPromCheckboxes();
 
       syncPromotionsFormUI();
 
@@ -6641,40 +6863,120 @@
           }
         });
       }
+      function bindUserRowActions() {
+        container.querySelectorAll('.btn-edit-usr').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const u = state.users.find((x) => x.id === Number(btn.getAttribute('data-id')));
+            if (u) openUserEditModal(u);
+          });
+        });
+        container.querySelectorAll('.btn-reset-pw').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const u = state.users.find((x) => Number(x.id) === Number(btn.getAttribute('data-id')));
+            if (u) openResetPasswordModal(u);
+          });
+        });
+        container.querySelectorAll('.btn-del-usr').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const uid = btn.getAttribute('data-id');
+            const uname = btn.getAttribute('data-name') || 'pengguna ini';
+            showConfirm('Hapus Pengguna GTK', 'Hapus permanen akun "' + uname + '" dari sistem?', async function () {
+              try {
+                await api.request('/users/' + uid, { method: 'DELETE' });
+                showToast('Pengguna GTK berhasil dihapus.', 'success');
+                await loadReferenceData();
+                renderMaster(container);
+              } catch (err) {
+                showToast(err.message, 'danger');
+              }
+            });
+          });
+        });
+      }
+
+      const muSearchEl = document.getElementById('mu-search');
+      if (muSearchEl) {
+        const clsMap = {};
+        state.classes.forEach(function (c) { clsMap[Number(c.id)] = c.name; });
+        const subjMap = {};
+        state.subjects.forEach(function (s) { subjMap[Number(s.id)] = s.name; });
+        muSearchEl.addEventListener('input', function (e) {
+          state.master.userSearch = e.target.value || '';
+          const q = state.master.userSearch.trim().toLowerCase();
+          const list = state.users.filter(function (u) {
+            if (Array.isArray(u.roles) && u.roles.includes('ADMIN')) return false;
+            if (!q) return true;
+            return String(u.full_name || '').toLowerCase().includes(q);
+          });
+          const countEl = document.getElementById('mu-count');
+          if (countEl) countEl.textContent = String(list.length);
+          const tbodyEl = document.getElementById('mu-tbody');
+          if (tbodyEl) {
+            tbodyEl.innerHTML = list.length
+              ? list
+                  .map(function (u) {
+                    const isSelf = state.user && Number(u.id) === Number(state.user.id);
+                    const isKepmad = Array.isArray(u.roles) && u.roles.includes('KEPALA_MADRASAH');
+                    const isMapel = Array.isArray(u.roles) && u.roles.includes('GURU_MAPEL');
+                    const assignedNames =
+                      !isKepmad && Array.isArray(u.assigned_class_ids)
+                        ? u.assigned_class_ids.map((cid) => clsMap[Number(cid)]).filter(Boolean)
+                        : [];
+                    const assignedSubjectNames =
+                      isMapel && Array.isArray(u.assigned_subject_ids)
+                        ? u.assigned_subject_ids.map((sid) => subjMap[Number(sid)]).filter(Boolean)
+                        : [];
+                    const classMeta = assignedNames.length
+                      ? '<div class="text-secondary mt-1" style="font-size:0.74rem;">Kelas ampu: ' + esc(assignedNames.join(', ')) + '</div>'
+                      : '';
+                    const subjectMeta = assignedSubjectNames.length
+                      ? '<div class="text-secondary mt-1" style="font-size:0.74rem;">Mapel ampu: ' + esc(assignedSubjectNames.join(', ')) + '</div>'
+                      : '';
+                    const delBtn = isSelf
+                      ? ''
+                      : ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-usr" data-id="' +
+                        u.id +
+                        '" data-name="' +
+                        esc(u.full_name) +
+                        '" title="Hapus Pengguna"><i class="bi bi-trash"></i></button>';
+                    return (
+                      '<tr><td class="font-mono">' +
+                      esc(u.username) +
+                      '</td><td class="fw-semibold">' +
+                      esc(u.full_name) +
+                      '</td><td class="small">' +
+                      esc(formatRoles(u.roles)) +
+                      classMeta +
+                      subjectMeta +
+                      '</td><td><span class="status-mark ' +
+                      (u.is_active ? 'mark-success' : 'mark-neutral') +
+                      '">' +
+                      (u.is_active ? 'Aktif' : 'Nonaktif') +
+                      '</span></td>' +
+                      '<td class="text-end text-nowrap"><button type="button" class="btn btn-sm btn-light border btn-edit-usr" data-id="' +
+                      u.id +
+                      '">Edit Peran</button> ' +
+                      '<button type="button" class="btn btn-sm btn-light border btn-reset-pw" data-id="' +
+                      u.id +
+                      '"><i class="bi bi-key me-1"></i>Reset Sandi</button>' +
+                      delBtn +
+                      '</td></tr>'
+                    );
+                  })
+                  .join('')
+              : '<tr><td colspan="5" class="text-center py-4 text-secondary small">Belum ada akun GTK yang sesuai dengan pencarian.</td></tr>';
+            bindUserRowActions();
+          }
+        });
+      }
+
       const gotoAdminBtn = document.getElementById('btn-goto-admin-profile');
       if (gotoAdminBtn) {
         gotoAdminBtn.addEventListener('click', function () {
           switchView('admin-profile');
         });
       }
-      container.querySelectorAll('.btn-edit-usr').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          const u = state.users.find((x) => x.id === Number(btn.getAttribute('data-id')));
-          if (u) openUserEditModal(u);
-        });
-      });
-      container.querySelectorAll('.btn-reset-pw').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          const u = state.users.find((x) => Number(x.id) === Number(btn.getAttribute('data-id')));
-          if (u) openResetPasswordModal(u);
-        });
-      });
-      container.querySelectorAll('.btn-del-usr').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          const uid = btn.getAttribute('data-id');
-          const uname = btn.getAttribute('data-name') || 'pengguna ini';
-          showConfirm('Hapus Pengguna GTK', 'Hapus permanen akun "' + uname + '" dari sistem?', async function () {
-            try {
-              await api.request('/users/' + uid, { method: 'DELETE' });
-              showToast('Pengguna GTK berhasil dihapus.', 'success');
-              await loadReferenceData();
-              renderMaster(container);
-            } catch (err) {
-              showToast(err.message, 'danger');
-            }
-          });
-        });
-      });
+      bindUserRowActions();
     } else if (tab === 'classes') {
       const ncLvl = document.getElementById('nc-lvl');
       const ncPreset = document.getElementById('nc-prog-preset');
@@ -6857,40 +7159,133 @@
           }
         });
       }
-      container.querySelectorAll('.btn-del-subj').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          const sid = btn.getAttribute('data-id');
-          const sname = btn.getAttribute('data-name') || 'mata pelajaran ini';
-          showConfirm('Hapus Mata Pelajaran', 'Hapus mata pelajaran "' + sname + '"?', async function () {
-            try {
-              await api.request('/subjects/' + sid, { method: 'DELETE' });
-              showToast('Mata pelajaran "' + sname + '" berhasil dihapus.', 'success');
-              await loadReferenceData();
-              renderMaster(container);
-            } catch (err) {
-              showToast(err.message, 'danger');
-            }
+      function bindSubjDeleteButtons() {
+        container.querySelectorAll('.btn-del-subj').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const sid = btn.getAttribute('data-id');
+            const sname = btn.getAttribute('data-name') || 'mata pelajaran ini';
+            showConfirm('Hapus Mata Pelajaran', 'Hapus mata pelajaran "' + sname + '"?', async function () {
+              try {
+                await api.request('/subjects/' + sid, { method: 'DELETE' });
+                showToast('Mata pelajaran "' + sname + '" berhasil dihapus.', 'success');
+                await loadReferenceData();
+                renderMaster(container);
+              } catch (err) {
+                showToast(err.message, 'danger');
+              }
+            });
           });
         });
-      });
-      container.querySelectorAll('.btn-del-assign').forEach(function (btn) {
-        btn.addEventListener('click', async function () {
-          await api.request('/teaching-assignments/' + btn.getAttribute('data-id'), { method: 'DELETE' });
-          await loadReferenceData();
-          renderMaster(container);
+      }
+
+      function bindAssignDeleteButtons() {
+        container.querySelectorAll('.btn-del-assign').forEach(function (btn) {
+          btn.addEventListener('click', async function () {
+            await api.request('/teaching-assignments/' + btn.getAttribute('data-id'), { method: 'DELETE' });
+            await loadReferenceData();
+            renderMaster(container);
+          });
         });
-      });
+      }
+
+      const subjSearchEl = document.getElementById('ms-subj-search');
+      if (subjSearchEl) {
+        subjSearchEl.addEventListener('input', function (e) {
+          state.master.subjectSearch = e.target.value || '';
+          const q = state.master.subjectSearch.trim().toLowerCase();
+          const list = q
+            ? state.subjects.filter(function (s) {
+                return (
+                  String(s.name || '').toLowerCase().includes(q) ||
+                  String(s.code || '').toLowerCase().includes(q) ||
+                  String(s.subject_group || '').toLowerCase().includes(q)
+                );
+              })
+            : state.subjects;
+          const countEl = document.getElementById('ms-subj-count');
+          if (countEl) countEl.textContent = String(list.length);
+          const tbodyEl = document.getElementById('ms-subj-tbody');
+          if (tbodyEl) {
+            tbodyEl.innerHTML = list.length
+              ? list
+                  .map(
+                    (s) =>
+                      '<tr><td class="font-mono fw-semibold">' +
+                      esc(s.code) +
+                      '</td><td>' +
+                      esc(s.name) +
+                      '</td><td class="small text-secondary">' +
+                      esc(s.subject_group || 'Umum') +
+                      '</td><td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger btn-del-subj" data-id="' +
+                      s.id +
+                      '" data-name="' +
+                      esc(s.name) +
+                      '" title="Hapus Mata Pelajaran"><i class="bi bi-trash"></i></button></td></tr>'
+                  )
+                  .join('')
+              : '<tr><td colspan="4" class="text-center py-3 text-secondary small">Belum ada mata pelajaran yang sesuai dengan pencarian.</td></tr>';
+            bindSubjDeleteButtons();
+          }
+        });
+      }
+
+      const assignSearchEl = document.getElementById('ms-assign-search');
+      if (assignSearchEl) {
+        assignSearchEl.addEventListener('input', function (e) {
+          state.master.assignSearch = e.target.value || '';
+          const q = state.master.assignSearch.trim().toLowerCase();
+          const list = q
+            ? state.assignments.filter(function (a) {
+                return (
+                  String(a.teacher_name || '').toLowerCase().includes(q) ||
+                  String(a.subject_name || '').toLowerCase().includes(q)
+                );
+              })
+            : state.assignments;
+          const countEl = document.getElementById('ms-assign-count');
+          if (countEl) countEl.textContent = String(list.length);
+          const tbodyEl = document.getElementById('ms-assign-tbody');
+          if (tbodyEl) {
+            tbodyEl.innerHTML = list.length
+              ? list
+                  .map(
+                    (a) =>
+                      '<tr><td class="fw-semibold">' +
+                      esc(a.subject_name) +
+                      '</td><td>' +
+                      esc(a.class_name) +
+                      '</td><td>' +
+                      esc(a.teacher_name) +
+                      '</td><td>' +
+                      esc(a.day_of_week) +
+                      (a.start_time ? ' ' + esc(a.start_time.slice(0, 5)) : '') +
+                      '</td><td class="font-mono">' +
+                      esc(a.session_count || 0) +
+                      ' pertemuan</td>' +
+                      '<td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger btn-del-assign" data-id="' + a.id + '"><i class="bi bi-trash"></i></button></td></tr>'
+                  )
+                  .join('')
+              : '<tr><td colspan="6" class="text-center py-3 text-secondary small">Belum ada penugasan jadwal mengajar yang sesuai.</td></tr>';
+            bindAssignDeleteButtons();
+          }
+        });
+      }
+
+      bindSubjDeleteButtons();
+      bindAssignDeleteButtons();
     } else if (tab === 'bk') {
       const nbCatEl = document.getElementById('nb-cat');
-      const nbSevEl = document.getElementById('nb-sev');
+      const nbSevWrap = document.getElementById('nb-sev-wrap');
       const nbAspWrap = document.getElementById('nb-aspect-wrap');
-      if (nbCatEl && nbSevEl && nbAspWrap) {
-        nbCatEl.addEventListener('change', function () {
-          const isPos = nbCatEl.value === 'POSITIF';
-          nbAspWrap.classList.toggle('d-none', !isPos);
-          if (isPos) nbSevEl.value = 'POSITIF';
-          else if (nbSevEl.value === 'POSITIF') nbSevEl.value = 'RINGAN';
-        });
+      function syncNewBkFields() {
+        if (!nbCatEl || !nbSevWrap || !nbAspWrap) return;
+        const isPos = nbCatEl.value === 'POSITIF';
+        nbSevWrap.classList.toggle('d-none', isPos);
+        nbAspWrap.classList.toggle('d-none', !isPos);
+      }
+      if (nbCatEl && nbSevWrap && nbAspWrap) {
+        nbCatEl.addEventListener('change', syncNewBkFields);
+        syncNewBkFields();
       }
       const fbk = document.getElementById('form-new-bk');
       if (fbk) {

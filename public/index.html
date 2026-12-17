@@ -24,7 +24,7 @@
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
     />
-    <link rel="stylesheet" href="/css/app.css?v=20261216-2" />
+    <link rel="stylesheet" href="/css/app.css?v=20261217-2" />
   </head>
   <body>
     <!-- HALAMAN AUTENTIKASI / AKTIVASI ADMIN PERTAMA -->
@@ -104,8 +104,19 @@
             </form>
 
             <div class="mt-4 pt-3 border-top text-secondary small d-flex justify-content-between align-items-center">
-              <span>MAN 1 Gunungkidul</span>
-              <span id="auth-db-mode" class="font-mono">Memeriksa koneksi...</span>
+              <a
+                href="https://man1gunungkidul.sch.id/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="link-primary fw-medium text-decoration-underline link-underline-opacity-50 link-underline-opacity-100-hover"
+              >Versi 2.0.20261217204911</a>
+              <a
+                href="#modalAboutMe"
+                id="btn-about-me"
+                data-bs-toggle="modal"
+                data-bs-target="#modalAboutMe"
+                class="link-primary fw-medium text-decoration-underline link-underline-opacity-50 link-underline-opacity-100-hover"
+              >About Me</a>
             </div>
           </div>
         </div>
@@ -1237,12 +1248,51 @@
       </div>
     </div>
 
+    <!-- MODAL ABOUT ME -->
+    <div class="modal fade" id="modalAboutMe" tabindex="-1" aria-labelledby="modalAboutMeLabel" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold mb-0" id="modalAboutMeLabel">About Me</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+          </div>
+          <div class="modal-body">
+            <div class="mb-3">
+              <div class="fw-bold fs-5 text-slate-900">SIGAP MANSAGEKA</div>
+              <div class="fw-semibold small text-secondary mb-2">
+                Sistem Informasi Grade, Absensi dan Penanganan Berjenjang.
+              </div>
+              <p class="small text-secondary mb-0">
+                Aplikasi pencatatan kehadiran harian siswa, nilai mata pelajaran, dan pembinaan karakter terstruktur.
+              </p>
+            </div>
+            <div class="border-top pt-3 small">
+              <div class="fw-semibold text-slate-900">Dikembangkan oleh Andi Hidayat, S.Pd.</div>
+              <div class="text-secondary">Guru Geografi MAN 1 Gunungkidul</div>
+              <div class="text-secondary mt-1">
+                Blogger di
+                <a
+                  href="https://bloggeografi.id/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="link-primary fw-medium text-decoration-underline link-underline-opacity-50 link-underline-opacity-100-hover"
+                >https://bloggeografi.id/</a>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-sm btn-emerald" data-bs-dismiss="modal">Tutup</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <script
       src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
       integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
       crossorigin="anonymous"
     ></script>
-    <script src="/js/api.js?v=20261216-2"></script>
-    <script src="/js/app.js?v=20261216-2"></script>
+    <script src="/js/api.js?v=20261217-2"></script>
+    <script src="/js/app.js?v=20261217-2"></script>
   </body>
 </html>
