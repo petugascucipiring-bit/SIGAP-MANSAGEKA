@@ -15,6 +15,7 @@ const createAttendanceRouter = require('./routes/attendance');
 const createGradesRouter = require('./routes/grades');
 const createCoachingRouter = require('./routes/coaching');
 const createJournalRouter = require('./routes/journal');
+const { decodeStoredFavicon, decodeStoredLogo } = require('./utils/logoHelper');
 
 const PORT = Number(process.env.PORT || 3000);
 
@@ -72,6 +73,31 @@ async function startServer() {
       },
     })
   );
+
+  // Sajikan favicon dinamis (kustom dari Pengaturan Admin, atau fallback logo madrasah)
+  app.get('/favicon.ico', async function (req, res) {
+    try {
+      const settings = await db.getSettings();
+      const customFav = decodeStoredFavicon(settings && settings.favicon_data);
+      if (customFav) {
+        res.setHeader('Content-Type', customFav.mime);
+        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return res.send(customFav.buffer);
+      }
+      const customMadrasah = decodeStoredLogo(settings && settings.logo_madrasah);
+      if (customMadrasah) {
+        res.setHeader('Content-Type', customMadrasah.mime);
+        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return res.send(customMadrasah.buffer);
+      }
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.sendFile(path.join(__dirname, 'src', 'assets', 'images', 'mansageka_emblem_1796887533532.jpg'));
+    } catch (err) {
+      return res.status(404).end();
+    }
+  });
 
   // Endpoint healthcheck untuk pemantauan LiteSpeed / Hostinger
   app.get('/api/health', async function (req, res) {

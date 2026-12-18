@@ -80,6 +80,9 @@ function createMysqlAdapter() {
     if (!colSet.has('logo_madrasah')) {
       await pool.execute('ALTER TABLE app_settings ADD COLUMN logo_madrasah MEDIUMTEXT NULL');
     }
+    if (!colSet.has('favicon_data')) {
+      await pool.execute('ALTER TABLE app_settings ADD COLUMN favicon_data MEDIUMTEXT NULL');
+    }
     if (!colSet.has('logos_updated_at')) {
       await pool.execute("ALTER TABLE app_settings ADD COLUMN logos_updated_at VARCHAR(32) NOT NULL DEFAULT ''");
     }
@@ -429,18 +432,22 @@ function createMysqlAdapter() {
         weight_uas: 20,
         logo_kemenag: '',
         logo_madrasah: '',
+        favicon_data: '',
         logos_updated_at: '',
       };
     },
     async updateSettings(payload) {
       const current = await this.getSettings();
-      const logoChanged = payload.logo_kemenag !== undefined || payload.logo_madrasah !== undefined;
+      const logoChanged =
+        payload.logo_kemenag !== undefined ||
+        payload.logo_madrasah !== undefined ||
+        payload.favicon_data !== undefined;
       await pool.execute(
         `UPDATE app_settings SET
           school_name = ?, school_address = ?, active_academic_year = ?, active_semester = ?,
           headmaster_name = ?, headmaster_nip = ?, kakemenag_name = ?, kakemenag_nip = ?,
           weight_tugas = ?, weight_uh = ?, weight_uts = ?, weight_uas = ?,
-          logo_kemenag = ?, logo_madrasah = ?, logos_updated_at = ?
+          logo_kemenag = ?, logo_madrasah = ?, favicon_data = ?, logos_updated_at = ?
          WHERE id = 1`,
         [
           payload.school_name !== undefined ? String(payload.school_name).trim() : current.school_name,
@@ -457,6 +464,7 @@ function createMysqlAdapter() {
           payload.weight_uas !== undefined ? Number(payload.weight_uas) : Number(current.weight_uas),
           payload.logo_kemenag !== undefined ? String(payload.logo_kemenag || '') : current.logo_kemenag || '',
           payload.logo_madrasah !== undefined ? String(payload.logo_madrasah || '') : current.logo_madrasah || '',
+          payload.favicon_data !== undefined ? String(payload.favicon_data || '') : current.favicon_data || '',
           logoChanged ? String(Date.now()) : current.logos_updated_at || '',
         ]
       );
@@ -990,7 +998,7 @@ function createMysqlAdapter() {
       }
       return { savedCount: records.length, date: targetDate };
     },
-    async getAttendanceRecap({ scope, classId, assignmentId, periodType, date, month, semester, academicYear }) {
+    async getAttendanceRecap({ scope, classId, allowedClassIds, assignmentId, periodType, date, month, semester, academicYear }) {
       const settings = await this.getSettings();
       const yr = academicYear || settings.active_academic_year;
       const sem = semester || settings.active_semester;
@@ -998,6 +1006,14 @@ function createMysqlAdapter() {
       const monthBounds = getMonthDateBounds(month);
       const parsedClassId = Number(classId);
       const parsedAssignmentId = Number(assignmentId);
+
+      let cleanAllowedIds = null;
+      if (Array.isArray(allowedClassIds)) {
+        cleanAllowedIds = allowedClassIds
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n > 0);
+        if (cleanAllowedIds.length === 0) return [];
+      }
 
       const joinConds = ['ar.student_id = s.id'];
       const params = [];
@@ -1030,9 +1046,14 @@ function createMysqlAdapter() {
         where += ' AND s.class_id = ?';
         params.push(parsedClassId);
       }
+      if (cleanAllowedIds) {
+        const placeholders = cleanAllowedIds.map(() => '?').join(', ');
+        where += ` AND s.class_id IN (${placeholders})`;
+        params.push(...cleanAllowedIds);
+      }
 
       const [rows] = await pool.execute(
-        `SELECT s.id AS student_id, s.nis, s.full_name, c.name AS class_name,
+        `SELECT s.id AS student_id, s.class_id, s.nis, s.full_name, c.name AS class_name,
           COUNT(ar.id) AS total,
           SUM(CASE WHEN ar.status = 'HADIR' THEN 1 ELSE 0 END) AS HADIR,
           SUM(CASE WHEN ar.status = 'IZIN' THEN 1 ELSE 0 END) AS IZIN,
@@ -1042,7 +1063,7 @@ function createMysqlAdapter() {
          JOIN classes c ON c.id = s.class_id
          LEFT JOIN attendance_records ar ON ${joinConds.join(' AND ')}
          ${where}
-         GROUP BY s.id, s.nis, s.full_name, c.name
+         GROUP BY s.id, s.class_id, s.nis, s.full_name, c.name
          ORDER BY c.name ASC, s.full_name ASC`,
         params
       );
@@ -1052,6 +1073,7 @@ function createMysqlAdapter() {
         const hadir = Number(r.HADIR || 0);
         return {
           student_id: r.student_id,
+          class_id: r.class_id,
           nis: r.nis,
           full_name: r.full_name,
           class_name: r.class_name,

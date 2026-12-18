@@ -5,7 +5,9 @@ const ExcelJS = require('exceljs');
 const { VALID_ROLES, hashPassword } = require('../middleware/auth');
 const {
   parseValidatedLogoUpload,
+  parseValidatedFaviconUpload,
   decodeStoredLogo,
+  decodeStoredFavicon,
   toPublicSettings,
 } = require('../utils/logoHelper');
 
@@ -196,16 +198,18 @@ function createMasterRouter(db, authMiddleware) {
     }
   });
 
-  // Sajikan logo instansi (Kemenag / Madrasah) secara aman sebagai gambar biner tervalidasi
+  // Sajikan logo instansi (Kemenag / Madrasah) dan favicon secara aman sebagai gambar biner tervalidasi
   router.get('/settings/logo/:type', async function (req, res) {
     try {
       const type = String(req.params.type || '').toLowerCase();
-      if (type !== 'kemenag' && type !== 'madrasah') {
+      if (type !== 'kemenag' && type !== 'madrasah' && type !== 'favicon') {
         return res.status(404).end();
       }
       const settings = await db.getSettings();
-      const raw = type === 'kemenag' ? settings.logo_kemenag : settings.logo_madrasah;
-      const decoded = decodeStoredLogo(raw);
+      const decoded =
+        type === 'favicon'
+          ? decodeStoredFavicon(settings.favicon_data)
+          : decodeStoredLogo(type === 'kemenag' ? settings.logo_kemenag : settings.logo_madrasah);
       if (!decoded) {
         return res.status(404).end();
       }
@@ -273,13 +277,18 @@ function createMasterRouter(db, authMiddleware) {
           if (parsed.error) return res.status(400).json({ error: 'Logo Madrasah: ' + parsed.error });
           updates.logo_madrasah = parsed.dataUrl;
         }
+        if (req.body.favicon_data !== undefined) {
+          const parsed = parseValidatedFaviconUpload(req.body.favicon_data);
+          if (parsed.error) return res.status(400).json({ error: 'Favicon: ' + parsed.error });
+          updates.favicon_data = parsed.dataUrl;
+        }
         if (Object.keys(updates).length === 0) {
-          return res.status(400).json({ error: 'Pilih minimal satu file logo Kemenag atau Madrasah.' });
+          return res.status(400).json({ error: 'Pilih minimal satu file Logo Kemenag, Logo Madrasah, atau Favicon.' });
         }
         const updated = await db.updateSettings(updates);
         return res.json({ settings: toPublicSettings(updated) });
       } catch (err) {
-        return res.status(500).json({ error: 'Gagal mengunggah logo pengaturan.' });
+        return res.status(500).json({ error: 'Gagal mengunggah logo / favicon pengaturan.' });
       }
     }
   );
@@ -291,14 +300,19 @@ function createMasterRouter(db, authMiddleware) {
     async function (req, res) {
       try {
         const type = String(req.params.type || '').toLowerCase();
-        if (type !== 'kemenag' && type !== 'madrasah') {
-          return res.status(400).json({ error: 'Jenis logo tidak valid.' });
+        if (type !== 'kemenag' && type !== 'madrasah' && type !== 'favicon') {
+          return res.status(400).json({ error: 'Jenis logo/favicon tidak valid.' });
         }
-        const updates = type === 'kemenag' ? { logo_kemenag: '' } : { logo_madrasah: '' };
+        const updates =
+          type === 'kemenag'
+            ? { logo_kemenag: '' }
+            : type === 'madrasah'
+            ? { logo_madrasah: '' }
+            : { favicon_data: '' };
         const updated = await db.updateSettings(updates);
         return res.json({ settings: toPublicSettings(updated) });
       } catch (err) {
-        return res.status(500).json({ error: 'Gagal menghapus logo.' });
+        return res.status(500).json({ error: 'Gagal menghapus logo / favicon.' });
       }
     }
   );

@@ -7,6 +7,10 @@ const {
   getDayIndexFromDate,
   doesDateMatchScheduleDay,
 } = require('../utils/schedule');
+const {
+  resolveUserClassScope,
+  canAccessAttendanceAssignment,
+} = require('../utils/accessScope');
 
 const VALID_SCOPES = ['WALI_KELAS', 'GURU_MAPEL'];
 const VALID_STATUSES = ['HADIR', 'IZIN', 'SAKIT', 'ALPA'];
@@ -280,10 +284,38 @@ function createAttendanceRouter(db, authMiddleware) {
   router.get('/attendance/recap', authMiddleware.requireAuth, async function (req, res) {
     try {
       const periodType = String(req.query.periodType || 'BULANAN').toUpperCase();
+      const classId = req.query.classId ? Number(req.query.classId) : undefined;
+      const assignmentId = req.query.assignmentId ? Number(req.query.assignmentId) : undefined;
+      const userScope = await resolveUserClassScope(db, req.user);
+
+      if (classId && (!Number.isInteger(classId) || classId <= 0)) {
+        return res.status(400).json({ error: 'ID kelas tidak valid.' });
+      }
+      if (assignmentId && (!Number.isInteger(assignmentId) || assignmentId <= 0)) {
+        return res.status(400).json({ error: 'ID jadwal mata pelajaran tidak valid.' });
+      }
+      if (!userScope.all && classId && !userScope.classIds.has(classId)) {
+        return res.status(403).json({
+          error: 'Anda hanya dapat melihat rekap absensi pada kelas yang Anda ajar/ampu.',
+        });
+      }
+      if (assignmentId) {
+        const assignment = await db.findTeachingAssignmentById(assignmentId);
+        if (!assignment) {
+          return res.status(404).json({ error: 'Jadwal mata pelajaran tidak ditemukan.' });
+        }
+        if (!canAccessAttendanceAssignment(userScope, req.user, assignment)) {
+          return res.status(403).json({
+            error: 'Anda tidak memiliki akses ke rekap absensi jadwal mata pelajaran tersebut.',
+          });
+        }
+      }
+
       const recap = await db.getAttendanceRecap({
         scope: req.query.scope || 'ALL',
-        classId: req.query.classId ? Number(req.query.classId) : undefined,
-        assignmentId: req.query.assignmentId ? Number(req.query.assignmentId) : undefined,
+        classId,
+        allowedClassIds: userScope.all ? undefined : Array.from(userScope.classIds),
+        assignmentId,
         periodType,
         date: req.query.date || getWibTodayDateString(),
         month: req.query.month,
@@ -306,10 +338,39 @@ function createAttendanceRouter(db, authMiddleware) {
       const assignmentId = req.query.assignmentId ? Number(req.query.assignmentId) : undefined;
       const targetDate = String(req.query.date || getWibTodayDateString()).slice(0, 10);
 
-      const [recap, settings, classes, assignment] = await Promise.all([
+      if (classId && (!Number.isInteger(classId) || classId <= 0)) {
+        return res.status(400).json({ error: 'ID kelas tidak valid.' });
+      }
+      if (assignmentId && (!Number.isInteger(assignmentId) || assignmentId <= 0)) {
+        return res.status(400).json({ error: 'ID jadwal mata pelajaran tidak valid.' });
+      }
+
+      const [userScope, assignment] = await Promise.all([
+        resolveUserClassScope(db, req.user),
+        assignmentId ? db.findTeachingAssignmentById(assignmentId) : Promise.resolve(null),
+      ]);
+
+      if (!userScope.all && classId && !userScope.classIds.has(classId)) {
+        return res.status(403).json({
+          error: 'Anda hanya dapat mengekspor rekap absensi pada kelas yang Anda ajar/ampu.',
+        });
+      }
+      if (assignmentId) {
+        if (!assignment) {
+          return res.status(404).json({ error: 'Jadwal mata pelajaran tidak ditemukan.' });
+        }
+        if (!canAccessAttendanceAssignment(userScope, req.user, assignment)) {
+          return res.status(403).json({
+            error: 'Anda tidak memiliki akses untuk mengekspor rekap absensi jadwal tersebut.',
+          });
+        }
+      }
+
+      const [recap, settings, classes] = await Promise.all([
         db.getAttendanceRecap({
           scope,
           classId,
+          allowedClassIds: userScope.all ? undefined : Array.from(userScope.classIds),
           assignmentId,
           periodType,
           date: targetDate,
@@ -319,7 +380,6 @@ function createAttendanceRouter(db, authMiddleware) {
         }),
         db.getSettings(),
         db.listClasses(),
-        assignmentId ? db.findTeachingAssignmentById(assignmentId) : Promise.resolve(null),
       ]);
 
       const cls = classId ? classes.find((c) => c.id === classId) : null;
@@ -364,7 +424,7 @@ function createAttendanceRouter(db, authMiddleware) {
         (settings.school_name || 'MAN 1 Gunungkidul') +
         ' · ' +
         scopeLabel +
-        (cls ? ' · Kelas ' + cls.name : ' · Semua Kelas') +
+        (cls ? ' · Kelas ' + cls.name : userScope.all ? ' · Semua Kelas' : ' · Kelas Ampuan') +
         ' · ' +
         periodDetail;
 

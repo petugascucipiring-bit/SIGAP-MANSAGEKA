@@ -198,6 +198,7 @@ function createPreviewAdapter() {
         weight_uas: 20,
         logo_kemenag: '',
         logo_madrasah: '',
+        favicon_data: '',
         logos_updated_at: '',
       },
       counters: {
@@ -489,6 +490,7 @@ function createPreviewAdapter() {
       const s = loadStore().app_settings;
       if (s.logo_kemenag === undefined) s.logo_kemenag = '';
       if (s.logo_madrasah === undefined) s.logo_madrasah = '';
+      if (s.favicon_data === undefined) s.favicon_data = '';
       if (s.logos_updated_at === undefined) s.logos_updated_at = '';
       if (s.kakemenag_name === undefined) s.kakemenag_name = '';
       if (s.kakemenag_nip === undefined) s.kakemenag_nip = '';
@@ -515,6 +517,10 @@ function createPreviewAdapter() {
       }
       if (payload.logo_madrasah !== undefined) {
         s.logo_madrasah = String(payload.logo_madrasah || '');
+        s.logos_updated_at = String(Date.now());
+      }
+      if (payload.favicon_data !== undefined) {
+        s.favicon_data = String(payload.favicon_data || '');
         s.logos_updated_at = String(Date.now());
       }
       saveStore(store);
@@ -1093,11 +1099,20 @@ function createPreviewAdapter() {
       saveStore(store);
       return { savedCount: records.length, date: targetDate };
     },
-    async getAttendanceRecap({ scope, classId, assignmentId, periodType, date, month, semester, academicYear }) {
+    async getAttendanceRecap({ scope, classId, allowedClassIds, assignmentId, periodType, date, month, semester, academicYear }) {
       const store = loadStore();
       const clsMap = new Map(store.classes.map((c) => [c.id, c]));
+      let allowedSet = null;
+      if (Array.isArray(allowedClassIds)) {
+        const cleanIds = allowedClassIds.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+        if (cleanIds.length === 0) return [];
+        allowedSet = new Set(cleanIds);
+      }
       const students = store.students.filter(
-        (s) => s.status === 'AKTIF' && (!classId || s.class_id === Number(classId))
+        (s) =>
+          s.status === 'AKTIF' &&
+          (!classId || s.class_id === Number(classId)) &&
+          (!allowedSet || allowedSet.has(Number(s.class_id)))
       );
       const yr = academicYear || store.app_settings.active_academic_year;
       const sem = semester || store.app_settings.active_semester;
@@ -1133,6 +1148,7 @@ function createPreviewAdapter() {
           const cls = clsMap.get(st.class_id);
           return {
             student_id: st.id,
+            class_id: st.class_id,
             nis: st.nis,
             full_name: st.full_name,
             class_name: cls ? cls.name : '-',

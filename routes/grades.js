@@ -7,6 +7,10 @@ const {
   getDayNameFromDate,
   doesDateMatchScheduleDay,
 } = require('../utils/schedule');
+const {
+  resolveUserClassScope,
+  evaluateSubjectGradeReadAccess,
+} = require('../utils/accessScope');
 
 const KKM_SCORE = 75;
 
@@ -208,15 +212,20 @@ function createGradesRouter(db, authMiddleware) {
         if (semester && !['GANJIL', 'GENAP'].includes(semester)) {
           return res.status(400).json({ error: 'Semester harus GANJIL atau GENAP.' });
         }
-        const [subjects, classes] = await Promise.all([
+        const [subjects, classes, userScope] = await Promise.all([
           db.listSubjects(),
           db.listClasses(),
+          resolveUserClassScope(db, req.user),
         ]);
         if (!subjects.some((s) => s.id === subjectId)) {
           return res.status(404).json({ error: 'Mata pelajaran tidak ditemukan.' });
         }
         if (!classes.some((c) => c.id === classId)) {
           return res.status(404).json({ error: 'Kelas tidak ditemukan.' });
+        }
+        const readCheck = evaluateSubjectGradeReadAccess(userScope, req.user, subjectId, classId);
+        if (!readCheck.allowed) {
+          return res.status(403).json({ error: readCheck.reason });
         }
         const [rows, scheduleAccess, weights] = await Promise.all([
           db.getGradeSheet({
@@ -330,7 +339,7 @@ function createGradesRouter(db, authMiddleware) {
   router.get(
     '/grades/class-recap',
     authMiddleware.requireAuth,
-    authMiddleware.requireRoles(['GURU_MAPEL', 'WALI_KELAS', 'ADMIN']),
+    authMiddleware.requireRoles(['GURU_MAPEL', 'WALI_KELAS', 'GURU_BK', 'ADMIN']),
     async function (req, res) {
       try {
         const classId = Number(req.query.classId);
@@ -341,10 +350,18 @@ function createGradesRouter(db, authMiddleware) {
         if (semester && !['GANJIL', 'GENAP'].includes(semester)) {
           return res.status(400).json({ error: 'Semester harus GANJIL atau GENAP.' });
         }
-        const classes = await db.listClasses();
+        const [classes, userScope] = await Promise.all([
+          db.listClasses(),
+          resolveUserClassScope(db, req.user),
+        ]);
         const cls = classes.find((c) => c.id === classId);
         if (!cls) {
           return res.status(404).json({ error: 'Kelas tidak ditemukan.' });
+        }
+        if (!userScope.all && !userScope.classIds.has(classId)) {
+          return res.status(403).json({
+            error: 'Anda hanya dapat melihat rekap nilai lintas mapel untuk kelas yang Anda ajar/ampu.',
+          });
         }
         const data = await db.getGradeClassRecap({
           classId,
@@ -453,7 +470,7 @@ function createGradesRouter(db, authMiddleware) {
   router.get(
     '/grades/export/:format',
     authMiddleware.requireAuth,
-    authMiddleware.requireRoles(['GURU_MAPEL', 'WALI_KELAS', 'ADMIN']),
+    authMiddleware.requireRoles(['GURU_MAPEL', 'WALI_KELAS', 'GURU_BK', 'ADMIN']),
     async function (req, res) {
       try {
         const format = String(req.params.format || 'xlsx').toLowerCase();
@@ -471,25 +488,47 @@ function createGradesRouter(db, authMiddleware) {
         }
         const academicYear = req.query.academicYear ? String(req.query.academicYear).trim() : undefined;
 
-        const [subjects, classes, settings] = await Promise.all([
+        const [subjects, classes, settings, userScope] = await Promise.all([
           db.listSubjects(),
           db.listClasses(),
           db.getSettings(),
+          resolveUserClassScope(db, req.user),
         ]);
         const cls = classes.find((c) => c.id === classId);
         if (!cls) {
           return res.status(404).json({ error: 'Kelas tidak ditemukan.' });
         }
 
+        const userRoles = Array.isArray(req.user.roles) ? req.user.roles : [];
+        const isAdminExporter = userRoles.includes('ADMIN');
+        const isPureBkExporter =
+          userRoles.includes('GURU_BK') &&
+          !isAdminExporter &&
+          !userRoles.includes('GURU_MAPEL') &&
+          !userRoles.includes('WALI_KELAS');
+
+        if (mode === 'class-recap') {
+          if (!userScope.all && !userScope.classIds.has(classId)) {
+            return res.status(403).json({
+              error: 'Anda hanya dapat mengekspor rekap nilai lintas mapel untuk kelas yang Anda ajar/ampu.',
+            });
+          }
+        } else if (isPureBkExporter) {
+          return res.status(403).json({
+            error: 'Guru BK tidak mengajar mata pelajaran sehingga hanya dapat mengakses Rekap Nilai Lintas Mapel Kelas.',
+          });
+        }
+
         const activeYear = academicYear || settings.active_academic_year;
         const activeSem = semester || settings.active_semester;
-        const isAdminExporter = Array.isArray(req.user.roles) && req.user.roles.includes('ADMIN');
         const footerLines = [
           'Wonosari, ' + getWibTodayDateString(),
           isAdminExporter
             ? 'Administrator Sistem,'
             : mode === 'class-recap'
-            ? 'Wali Kelas / Petugas Akademik,'
+            ? isPureBkExporter
+              ? 'Guru Bimbingan Konseling,'
+              : 'Wali Kelas / Petugas Akademik,'
             : 'Guru Mata Pelajaran,',
           req.user.full_name,
         ];
@@ -582,6 +621,10 @@ function createGradesRouter(db, authMiddleware) {
       const subj = subjects.find((s) => s.id === subjectId);
       if (!subj) {
         return res.status(404).json({ error: 'Mata pelajaran tidak ditemukan.' });
+      }
+      const readCheck = evaluateSubjectGradeReadAccess(userScope, req.user, subjectId, classId);
+      if (!readCheck.allowed) {
+        return res.status(403).json({ error: readCheck.reason });
       }
 
       const entries = await db.getGradeSheet({

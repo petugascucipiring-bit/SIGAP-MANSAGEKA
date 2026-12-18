@@ -668,6 +668,128 @@
     };
   }
 
+  function getUserClassScopeInfo() {
+    if (!state.user) {
+      return {
+        all: false,
+        classIds: new Set(),
+        homeroomClassIds: new Set(),
+        taughtClassIds: new Set(),
+        bkClassIds: new Set(),
+        gradeRecapClassIds: new Set(),
+        assignedSubjectIds: new Set(),
+        myAssignments: [],
+        classNames: [],
+        label: '',
+      };
+    }
+    const roles = Array.isArray(state.user.roles) ? state.user.roles : [];
+    const uid = Number(state.user.id);
+    const myAssignments = state.assignments.filter((a) => Number(a.teacher_id) === uid);
+    const assignedSubjectIds = new Set(
+      Array.isArray(state.user.assigned_subject_ids)
+        ? state.user.assigned_subject_ids.map((id) => Number(id)).filter((n) => Number.isInteger(n) && n > 0)
+        : []
+    );
+
+    if (roles.includes('ADMIN') || roles.includes('KEPALA_MADRASAH')) {
+      return {
+        all: true,
+        classIds: null,
+        homeroomClassIds: new Set(),
+        taughtClassIds: new Set(),
+        bkClassIds: new Set(),
+        gradeRecapClassIds: null,
+        assignedSubjectIds,
+        myAssignments,
+        classNames: state.classes.map((c) => c.name),
+        label: 'Seluruh kelas & jenjang madrasah',
+      };
+    }
+
+    const assignedIds = Array.isArray(state.user.assigned_class_ids)
+      ? state.user.assigned_class_ids.map((id) => Number(id)).filter((n) => Number.isInteger(n) && n > 0)
+      : [];
+    const myHomeroom = state.classes.filter((c) => Number(c.homeroom_teacher_id) === uid);
+
+    const classIds = new Set();
+    const homeroomClassIds = new Set();
+    const taughtClassIds = new Set();
+    const bkClassIds = new Set();
+    const gradeRecapClassIds = new Set();
+
+    if (roles.includes('GURU_MAPEL')) {
+      if (myAssignments.length > 0) {
+        myAssignments.forEach((a) => {
+          const cid = Number(a.class_id);
+          if (Number.isInteger(cid) && cid > 0) {
+            taughtClassIds.add(cid);
+            gradeRecapClassIds.add(cid);
+            classIds.add(cid);
+          }
+        });
+      } else if (!roles.includes('GURU_BK')) {
+        assignedIds.forEach((cid) => {
+          taughtClassIds.add(cid);
+          gradeRecapClassIds.add(cid);
+          classIds.add(cid);
+        });
+      }
+    }
+
+    if (roles.includes('WALI_KELAS')) {
+      myHomeroom.forEach((c) => {
+        const cid = Number(c.id);
+        if (Number.isInteger(cid) && cid > 0) {
+          homeroomClassIds.add(cid);
+          gradeRecapClassIds.add(cid);
+          classIds.add(cid);
+        }
+      });
+      myAssignments.forEach((a) => {
+        const cid = Number(a.class_id);
+        if (Number.isInteger(cid) && cid > 0) {
+          taughtClassIds.add(cid);
+          gradeRecapClassIds.add(cid);
+          classIds.add(cid);
+        }
+      });
+    }
+
+    if (roles.includes('GURU_BK')) {
+      assignedIds.forEach((cid) => {
+        bkClassIds.add(cid);
+        classIds.add(cid);
+      });
+      myAssignments.forEach((a) => {
+        const cid = Number(a.class_id);
+        if (Number.isInteger(cid) && cid > 0) {
+          bkClassIds.add(cid);
+          classIds.add(cid);
+        }
+      });
+    }
+
+    const classNames = state.classes
+      .filter((c) => classIds.has(Number(c.id)))
+      .map((c) => c.name);
+
+    return {
+      all: false,
+      classIds,
+      homeroomClassIds,
+      taughtClassIds,
+      bkClassIds,
+      gradeRecapClassIds,
+      assignedSubjectIds,
+      myAssignments,
+      classNames,
+      label: classNames.length
+        ? classNames.length + ' kelas (' + classNames.join(', ') + ')'
+        : 'Belum ada kelas yang ditugaskan kepada Anda',
+    };
+  }
+
   function formatRoles(roles) {
     if (!Array.isArray(roles) || roles.length === 0) return '-';
     return roles
@@ -745,6 +867,11 @@
       : '/assets/images/mansageka_emblem_1796887533532.jpg';
   }
 
+  function getFaviconSrc() {
+    const s = state.settings || {};
+    return s.has_favicon && s.favicon_url ? s.favicon_url : getMadrasahLogoSrc();
+  }
+
   function applyBrandLogos() {
     const s = state.settings || {};
     const madrasahSrc = getMadrasahLogoSrc();
@@ -754,6 +881,12 @@
     if (sidebarMadrasah) sidebarMadrasah.src = madrasahSrc;
     const topbarMadrasah = document.getElementById('topbar-logo-madrasah');
     if (topbarMadrasah) topbarMadrasah.src = madrasahSrc;
+
+    const faviconSrc = getFaviconSrc();
+    const favLink = document.getElementById('app-favicon');
+    if (favLink) favLink.setAttribute('href', faviconSrc);
+    const shortLink = document.getElementById('app-shortcut-icon');
+    if (shortLink) shortLink.setAttribute('href', faviconSrc);
 
     const authKemenagWrap = document.getElementById('auth-kemenag-wrap');
     const authKemenag = document.getElementById('auth-logo-kemenag');
@@ -850,12 +983,15 @@
 
     // Panel Administrasi & Profil Administrator hanya boleh dilihat oleh Administrator
     // Administrator juga dapat mengakses pusat rekapitulasi, pratinjau cetak, dan ekspor untuk Absensi, Nilai, Pembinaan, dan Jurnal Harian
-    // Guru BK & Kepala Madrasah (yang tidak merangkap Guru Mapel/Wali Kelas) tidak mengakses Entry Nilai dan hanya melihat Rekap Kehadiran
+    // Guru BK dapat melihat Rekap Nilai Lintas Mapel Kelas (tanpa Input Nilai & Rekap Nilai Mapel), sedangkan Kepala Madrasah tidak mengakses menu Nilai
     const isAdmin = hasRole('ADMIN');
     const isKepmad = !isAdmin && hasRole('KEPALA_MADRASAH');
-    const canAccessGrades = isAdmin || hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
+    const canAccessGrades = isAdmin || hasAnyRole(['GURU_MAPEL', 'WALI_KELAS', 'GURU_BK']);
     const canInputDailyAtt = !isAdmin && hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
     const canAccessJournal = isAdmin || hasAnyRole(['GURU_MAPEL', 'GURU_BK', 'KEPALA_MADRASAH']);
+    const canInputGrades = !isAdmin && hasRole('GURU_MAPEL');
+    const canViewSubjectGradeRecap = isAdmin || hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
+    const isPureBkGrades = !isAdmin && hasRole('GURU_BK') && !hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
 
     const guideBtn = document.getElementById('btn-admin-guide');
     if (guideBtn) {
@@ -885,8 +1021,7 @@
       el.classList.toggle('d-none', isAdmin || !canAccessJournal);
     });
 
-    // Sembunyikan submenu input untuk peran yang hanya memiliki akses rekap
-    const canInputGrades = !isAdmin && hasRole('GURU_MAPEL');
+    // Sembunyikan submenu sesuai kewenangan peran
     document.querySelectorAll('[data-user-view="attendance"][data-user-tab="daily"]').forEach(function (btn) {
       const li = btn.closest('li');
       if (li) li.classList.toggle('d-none', !canInputDailyAtt);
@@ -896,6 +1031,21 @@
       const li = btn.closest('li');
       if (li) li.classList.toggle('d-none', !canInputGrades);
       btn.classList.toggle('d-none', !canInputGrades);
+    });
+    document.querySelectorAll('[data-user-view="grades"][data-user-tab="recap"]').forEach(function (btn) {
+      const li = btn.closest('li');
+      if (li) li.classList.toggle('d-none', !canViewSubjectGradeRecap);
+      btn.classList.toggle('d-none', !canViewSubjectGradeRecap);
+    });
+
+    const gradesNavLabel = isPureBkGrades ? 'Rekap Nilai' : 'Entry Nilai Mapel';
+    document.querySelectorAll('[data-group-toggle="grades"]').forEach(function (btn) {
+      btn.setAttribute('title', gradesNavLabel);
+      const sp = btn.querySelector('.nav-label');
+      if (sp) sp.textContent = gradesNavLabel;
+    });
+    document.querySelectorAll('#desktop-grades-subnav .nav-submenu-heading').forEach(function (hd) {
+      hd.textContent = gradesNavLabel;
     });
 
     const journalNavLabel = isKepmad ? 'Jurnal Harian Kepala Madrasah' : 'Jurnal Harian Guru';
@@ -918,6 +1068,8 @@
     state.att.classId = '';
     state.att.assignmentId = '';
     state.att.sessionId = '';
+    state.att.recapClassId = '';
+    state.att.recapAssignmentId = '';
     state.att.recapDate = getTodayDate();
     state.grades.classId = '';
     state.grades.subjectId = '';
@@ -1028,6 +1180,11 @@
       state.att.assignmentId = String((todayMatch || myAssignments[0]).id);
     }
 
+    const scopeInfo = getUserClassScopeInfo();
+    const scopedClasses = scopeInfo.all
+      ? state.classes
+      : state.classes.filter((c) => scopeInfo.classIds.has(Number(c.id)));
+
     if (!hasRole('ADMIN') && hasRole('GURU_MAPEL') && myAssignments.length > 0) {
       const todayWib = getTodayDate();
       const preferred = myAssignments.find((a) => doesClientDateMatchSchedule(todayWib, a.day_of_week).valid) || myAssignments[0];
@@ -1036,8 +1193,8 @@
     } else {
       if (!state.grades.classId && myHomeroomClasses.length > 0) {
         state.grades.classId = String(myHomeroomClasses[0].id);
-      } else if (!state.grades.classId && state.classes.length > 0) {
-        state.grades.classId = String(state.classes[0].id);
+      } else if (!state.grades.classId && scopedClasses.length > 0) {
+        state.grades.classId = String(scopedClasses[0].id);
       }
       if (!state.grades.subjectId && state.subjects.length > 0) {
         state.grades.subjectId = String(state.subjects[0].id);
@@ -1247,7 +1404,13 @@
           if (userView === 'attendance') {
             state.att.tab = userTab;
           } else if (userView === 'grades') {
-            state.grades.tab = userTab;
+            if (userTab === 'input' && !hasRole('GURU_MAPEL')) {
+              state.grades.tab = 'class_recap';
+            } else if (userTab === 'recap' && !hasAnyRole(['ADMIN', 'GURU_MAPEL', 'WALI_KELAS'])) {
+              state.grades.tab = 'class_recap';
+            } else {
+              state.grades.tab = userTab;
+            }
           } else if (userView === 'coaching') {
             state.coaching.tab = userTab;
             state.coaching.searchText = '';
@@ -1295,8 +1458,7 @@
     if (nvClassEl) {
       nvClassEl.addEventListener('change', function (e) {
         const stuEl = document.getElementById('nv-student');
-        const scope = getCoachingScopeInfo();
-        if (stuEl) stuEl.innerHTML = activeStudentOptions(e.target.value, scope.all ? null : scope.classIds);
+        if (stuEl) stuEl.innerHTML = activeStudentOptions(e.target.value, null);
       });
     }
 
@@ -1322,8 +1484,7 @@
     if (posClassEl) {
       posClassEl.addEventListener('change', function (e) {
         const stuEl = document.getElementById('pos-student');
-        const scope = getCoachingScopeInfo();
-        if (stuEl) stuEl.innerHTML = activeStudentOptions(e.target.value, scope.all ? null : scope.classIds);
+        if (stuEl) stuEl.innerHTML = activeStudentOptions(e.target.value, null);
       });
     }
 
@@ -2010,7 +2171,7 @@
 
   function canCurrentUserOpenView(viewName) {
     if (!state.user) return false;
-    if (viewName === 'grades') return !hasRole('ADMIN') && hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
+    if (viewName === 'grades') return !hasRole('ADMIN') && hasAnyRole(['GURU_MAPEL', 'WALI_KELAS', 'GURU_BK']);
     if (viewName === 'journal') return !hasRole('ADMIN') && hasAnyRole(['GURU_MAPEL', 'GURU_BK', 'KEPALA_MADRASAH']);
     if (viewName === 'attendance' || viewName === 'coaching') return !hasRole('ADMIN');
     return true;
@@ -2203,7 +2364,12 @@
         recap: 'Rekap Nilai Mapel',
         class_recap: 'Rekap Lintas Mapel Kelas',
       };
-      return 'Entry Nilai Mapel · ' + (gLabels[state.grades.tab] || 'Rekap Nilai Mapel');
+      const isPureBk =
+        !hasRole('ADMIN') &&
+        hasRole('GURU_BK') &&
+        !hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
+      const baseGrades = isPureBk ? 'Rekap Nilai' : 'Entry Nilai Mapel';
+      return baseGrades + ' · ' + (gLabels[state.grades.tab] || 'Rekap Lintas Mapel Kelas');
     }
     if (viewName === 'coaching') {
       const cLabels = {
@@ -2278,8 +2444,8 @@
       showToast('Menu ini hanya dapat diakses oleh Administrator.', 'danger');
       viewName = 'dashboard';
     }
-    if (viewName === 'grades' && !isAdmin && !hasAnyRole(['GURU_MAPEL', 'WALI_KELAS'])) {
-      showToast('Guru BK dan Kepala Madrasah tidak mengajar di kelas dan tidak mengakses Entry Nilai Siswa.', 'warning');
+    if (viewName === 'grades' && !isAdmin && !hasAnyRole(['GURU_MAPEL', 'WALI_KELAS', 'GURU_BK'])) {
+      showToast('Kepala Madrasah tidak mengajar di kelas dan tidak mengakses menu Nilai Siswa.', 'warning');
       viewName = 'dashboard';
     }
     if (viewName === 'journal' && !isAdmin && !hasAnyRole(['GURU_MAPEL', 'GURU_BK', 'KEPALA_MADRASAH'])) {
@@ -2710,7 +2876,18 @@
       }
     }
 
-    const recapClassOpts = state.classes
+    const attScopeInfo = getUserClassScopeInfo();
+    const recapAllowedClasses = attScopeInfo.all
+      ? state.classes
+      : state.classes.filter((c) => attScopeInfo.classIds.has(Number(c.id)));
+    if (
+      state.att.recapClassId &&
+      !recapAllowedClasses.some((c) => String(c.id) === String(state.att.recapClassId))
+    ) {
+      state.att.recapClassId = '';
+    }
+
+    const recapClassOpts = recapAllowedClasses
       .map(function (c) {
         const isOwn = state.user && Number(c.homeroom_teacher_id) === Number(state.user.id);
         return (
@@ -3037,30 +3214,52 @@
         '</tbody></table></div>' +
         '</div>';
     } else {
-      const rq =
-        'scope=' +
-        encodeURIComponent(state.att.recapScope) +
-        '&classId=' +
-        encodeURIComponent(state.att.recapClassId) +
-        (state.att.recapScope === 'GURU_MAPEL' && state.att.recapAssignmentId
-          ? '&assignmentId=' + encodeURIComponent(state.att.recapAssignmentId)
-          : '') +
-        '&periodType=' +
-        encodeURIComponent(state.att.recapPeriod) +
-        '&date=' +
-        encodeURIComponent(state.att.recapDate || getTodayDate()) +
-        '&month=' +
-        encodeURIComponent(state.att.recapMonth) +
-        '&semester=' +
-        encodeURIComponent(state.att.recapSemester) +
-        '&academicYear=' +
-        encodeURIComponent(state.att.recapYear);
-      const res = await api.request('/attendance/recap?' + rq);
-      state.att.recapRows = res.recap || [];
+      const uid = state.user ? Number(state.user.id) : 0;
+      const recapAllowedAssignments = attScopeInfo.all
+        ? state.assignments
+        : state.assignments.filter(function (a) {
+            const cid = Number(a.class_id);
+            if (!attScopeInfo.classIds.has(cid)) return false;
+            if (attScopeInfo.homeroomClassIds.has(cid) || attScopeInfo.bkClassIds.has(cid)) return true;
+            return Number(a.teacher_id) === uid;
+          });
+      if (
+        state.att.recapAssignmentId &&
+        !recapAllowedAssignments.some((a) => String(a.id) === String(state.att.recapAssignmentId))
+      ) {
+        state.att.recapAssignmentId = '';
+      }
+
+      if (!attScopeInfo.all && recapAllowedClasses.length === 0) {
+        state.att.recapRows = [];
+      } else {
+        const rq =
+          'scope=' +
+          encodeURIComponent(state.att.recapScope) +
+          '&classId=' +
+          encodeURIComponent(state.att.recapClassId) +
+          (state.att.recapScope === 'GURU_MAPEL' && state.att.recapAssignmentId
+            ? '&assignmentId=' + encodeURIComponent(state.att.recapAssignmentId)
+            : '') +
+          '&periodType=' +
+          encodeURIComponent(state.att.recapPeriod) +
+          '&date=' +
+          encodeURIComponent(state.att.recapDate || getTodayDate()) +
+          '&month=' +
+          encodeURIComponent(state.att.recapMonth) +
+          '&semester=' +
+          encodeURIComponent(state.att.recapSemester) +
+          '&academicYear=' +
+          encodeURIComponent(state.att.recapYear);
+        const res = await api.request('/attendance/recap?' + rq);
+        state.att.recapRows = res.recap || [];
+      }
 
       const recapAssignOpts =
-        '<option value="">Semua Jadwal Mapel</option>' +
-        state.assignments
+        '<option value="">' +
+        (attScopeInfo.all ? 'Semua Jadwal Mapel' : 'Semua Jadwal Mapel Ampuan') +
+        '</option>' +
+        recapAllowedAssignments
           .map(function (a) {
             return (
               '<option value="' +
@@ -3117,15 +3316,35 @@
               );
             })
             .join('')
-        : '<tr><td colspan="9" class="text-center py-4 text-secondary small">Belum ada rekaman absensi pada periode ini.</td></tr>';
+        : '<tr><td colspan="9" class="text-center py-4 text-secondary small">' +
+          (!attScopeInfo.all && recapAllowedClasses.length === 0
+            ? 'Belum ada kelas yang ditugaskan kepada Anda sehingga belum ada rekap absensi.'
+            : 'Belum ada rekaman absensi pada periode ini.') +
+          '</td></tr>';
 
       const readOnlyRecapNotice = !canInputDailyAtt
         ? '<div class="alert alert-info py-2 px-3 small mb-3"><i class="bi bi-eye me-1"></i>' +
           (hasRole('ADMIN')
             ? '<strong>Mode Rekapitulasi &amp; Cetak Administrator:</strong> Kelola filter rekapitulasi absensi harian, bulanan, semester, dan tahunan serta pratinjau cetak atau unduh laporan.'
-            : '<strong>Mode Rekapitulasi Kehadiran (Guru BK / Kepala Madrasah):</strong> Anda tidak mengajar di kelas sehingga hanya dapat memantau &amp; mengekspor rekapitulasi kehadiran siswa setiap hari (tidak dapat mengisi absensi).') +
+            : hasRole('KEPALA_MADRASAH')
+              ? '<strong>Mode Rekapitulasi Kehadiran (Kepala Madrasah):</strong> Memantau &amp; mengekspor rekapitulasi kehadiran siswa seluruh kelas madrasah.'
+              : '<strong>Mode Rekapitulasi Kehadiran (Guru BK):</strong> Menampilkan rekap kehadiran khusus pada kelas penugasan Anda: <strong>' +
+                esc(attScopeInfo.label) +
+                '</strong>.') +
           '</div>'
-        : '';
+        : '<div class="alert alert-light border py-2 px-3 small mb-3 text-secondary"><i class="bi bi-funnel me-1 text-success"></i><strong>Cakupan Rekap Absensi Anda:</strong> ' +
+          esc(attScopeInfo.label) +
+          '</div>';
+
+      const recapClassSelectHtml =
+        recapAllowedClasses.length > 0
+          ? '<option value="">' +
+            (attScopeInfo.all
+              ? 'Semua Kelas'
+              : 'Semua Kelas Ampuan (' + recapAllowedClasses.length + ')') +
+            '</option>' +
+            recapClassOpts
+          : '<option value="">Belum ada kelas ampuan</option>';
 
       contentHtml =
         readOnlyRecapNotice +
@@ -3146,7 +3365,7 @@
         (state.att.recapScope === 'GURU_MAPEL'
           ? '<select id="recap-assign" class="form-select form-select-sm" style="width:auto;">' + recapAssignOpts + '</select>'
           : '') +
-        '      <select id="recap-class" class="form-select form-select-sm" style="width:auto;"><option value="">Semua Kelas</option>' + recapClassOpts + '</select>' +
+        '      <select id="recap-class" class="form-select form-select-sm" style="width:auto;">' + recapClassSelectHtml + '</select>' +
         '      <select id="recap-period" class="form-select form-select-sm" style="width:auto;">' +
         '        <option value="HARIAN"' + (state.att.recapPeriod === 'HARIAN' ? ' selected' : '') + '>Harian (Setiap Hari)</option>' +
         '        <option value="BULANAN"' + (state.att.recapPeriod === 'BULANAN' ? ' selected' : '') + '>Bulanan</option>' +
@@ -3452,7 +3671,7 @@
           '<div class="mb-2 text-center" style="font-size:12px;">Jenis: <strong>' +
             esc(scopeTxt) +
             '</strong> · Kelas: <strong>' +
-            esc(clsObj ? clsObj.name : 'Semua Kelas') +
+            esc(clsObj ? clsObj.name : attScopeInfo.all ? 'Semua Kelas' : 'Kelas Ampuan') +
             '</strong> · Periode: <strong>' +
             esc(periodTxt) +
             '</strong></div>' +
@@ -3590,20 +3809,29 @@
     const isAdmin = hasRole('ADMIN');
     const isGuruMapel = !isAdmin && hasRole('GURU_MAPEL');
     const isWaliKelas = !isAdmin && hasRole('WALI_KELAS');
-    if (!isAdmin && !isGuruMapel && !isWaliKelas) {
+    const isGuruBk = !isAdmin && hasRole('GURU_BK');
+    const isPureBk = isGuruBk && !isGuruMapel && !isWaliKelas;
+
+    if (!isAdmin && !isGuruMapel && !isWaliKelas && !isGuruBk) {
       container.innerHTML =
-        '<div class="alert alert-warning small">Guru BK dan Kepala Madrasah tidak mengajar di kelas sehingga tidak mengakses Entry Nilai Siswa.</div>';
+        '<div class="alert alert-warning small">Kepala Madrasah tidak mengajar di kelas sehingga tidak mengakses menu Nilai Siswa.</div>';
       return;
     }
 
-    if (!isGuruMapel && state.grades.tab === 'input') {
+    const canInputGrades = isGuruMapel;
+    const canViewSubjectRecap = isAdmin || isGuruMapel || isWaliKelas;
+
+    if (!canInputGrades && state.grades.tab === 'input') {
       state.grades.tab = 'class_recap';
     }
-    const tab = state.grades.tab || (isGuruMapel ? 'input' : 'class_recap');
+    if (!canViewSubjectRecap && state.grades.tab === 'recap') {
+      state.grades.tab = 'class_recap';
+    }
+    const tab = state.grades.tab || (canInputGrades ? 'input' : 'class_recap');
+    state.grades.tab = tab;
 
-    const myAssignments = state.user
-      ? state.assignments.filter((a) => Number(a.teacher_id) === Number(state.user.id))
-      : [];
+    const gradeScope = getUserClassScopeInfo();
+    const myAssignments = gradeScope.myAssignments || [];
 
     if (tab === 'input' && myAssignments.length > 0) {
       const hasCurrentAssign = myAssignments.some(
@@ -3620,27 +3848,111 @@
     }
 
     const taughtSubjectIds = new Set(myAssignments.map((a) => String(a.subject_id)));
-    const taughtClassIdsForSubj = new Set(
-      myAssignments
-        .filter((a) => String(a.subject_id) === String(state.grades.subjectId))
-        .map((a) => String(a.class_id))
-    );
+    let subjListForUi = [];
+    let clsListForUi = [];
 
-    const subjListForUi =
-      tab === 'input'
-        ? state.subjects.filter((s) => taughtSubjectIds.has(String(s.id)))
-        : state.subjects;
-    const clsListForUi =
-      tab === 'input'
-        ? state.classes.filter((c) => taughtClassIdsForSubj.has(String(c.id)))
-        : state.classes;
-
-    if (tab !== 'input') {
-      if (subjListForUi.length > 0 && !subjListForUi.some((s) => String(s.id) === String(state.grades.subjectId))) {
-        state.grades.subjectId = String(subjListForUi[0].id);
+    if (tab === 'input') {
+      subjListForUi = state.subjects.filter((s) => taughtSubjectIds.has(String(s.id)));
+      const taughtClassIdsForSubj = new Set(
+        myAssignments
+          .filter((a) => String(a.subject_id) === String(state.grades.subjectId))
+          .map((a) => String(a.class_id))
+      );
+      clsListForUi = state.classes.filter((c) => taughtClassIdsForSubj.has(String(c.id)));
+    } else if (tab === 'class_recap') {
+      clsListForUi = gradeScope.all
+        ? state.classes
+        : state.classes.filter((c) => gradeScope.classIds.has(Number(c.id)));
+      if (clsListForUi.length > 0) {
+        if (!clsListForUi.some((c) => String(c.id) === String(state.grades.classId))) {
+          const homeroomFirst = clsListForUi.find((c) => gradeScope.homeroomClassIds.has(Number(c.id)));
+          state.grades.classId = String((homeroomFirst || clsListForUi[0]).id);
+        }
+      } else {
+        state.grades.classId = '';
       }
-      if (clsListForUi.length > 0 && !clsListForUi.some((c) => String(c.id) === String(state.grades.classId))) {
-        state.grades.classId = String(clsListForUi[0].id);
+      subjListForUi = state.subjects;
+    } else {
+      // tab === 'recap' (Rekap Nilai Mapel) — hanya ADMIN, GURU_MAPEL, atau WALI_KELAS
+      if (isAdmin) {
+        clsListForUi = state.classes;
+        subjListForUi = state.subjects;
+        if (clsListForUi.length > 0 && !clsListForUi.some((c) => String(c.id) === String(state.grades.classId))) {
+          state.grades.classId = String(clsListForUi[0].id);
+        }
+        if (subjListForUi.length > 0 && !subjListForUi.some((s) => String(s.id) === String(state.grades.subjectId))) {
+          state.grades.subjectId = String(subjListForUi[0].id);
+        }
+      } else if (isWaliKelas) {
+        clsListForUi = state.classes.filter((c) => gradeScope.gradeRecapClassIds.has(Number(c.id)));
+        if (clsListForUi.length > 0) {
+          if (!clsListForUi.some((c) => String(c.id) === String(state.grades.classId))) {
+            const homeroomFirst = clsListForUi.find((c) => gradeScope.homeroomClassIds.has(Number(c.id)));
+            state.grades.classId = String((homeroomFirst || clsListForUi[0]).id);
+          }
+          const selectedCid = Number(state.grades.classId);
+          if (gradeScope.homeroomClassIds.has(selectedCid)) {
+            subjListForUi = state.subjects;
+          } else {
+            const taughtInSelected = myAssignments.filter((a) => Number(a.class_id) === selectedCid);
+            if (taughtInSelected.length > 0) {
+              const allowedSubjIds = new Set(taughtInSelected.map((a) => String(a.subject_id)));
+              subjListForUi = state.subjects.filter((s) => allowedSubjIds.has(String(s.id)));
+            } else if (gradeScope.assignedSubjectIds.size > 0) {
+              subjListForUi = state.subjects.filter((s) => gradeScope.assignedSubjectIds.has(Number(s.id)));
+            } else {
+              subjListForUi = state.subjects;
+            }
+          }
+          if (subjListForUi.length > 0) {
+            if (!subjListForUi.some((s) => String(s.id) === String(state.grades.subjectId))) {
+              state.grades.subjectId = String(subjListForUi[0].id);
+            }
+          } else {
+            state.grades.subjectId = '';
+          }
+        } else {
+          state.grades.classId = '';
+          state.grades.subjectId = '';
+          subjListForUi = [];
+        }
+      } else {
+        // Pure GURU_MAPEL
+        if (myAssignments.length > 0) {
+          subjListForUi = state.subjects.filter((s) => taughtSubjectIds.has(String(s.id)));
+          if (subjListForUi.length > 0 && !subjListForUi.some((s) => String(s.id) === String(state.grades.subjectId))) {
+            state.grades.subjectId = String(subjListForUi[0].id);
+          } else if (subjListForUi.length === 0) {
+            state.grades.subjectId = '';
+          }
+          const taughtClassIdsForSubj = new Set(
+            myAssignments
+              .filter((a) => String(a.subject_id) === String(state.grades.subjectId))
+              .map((a) => String(a.class_id))
+          );
+          clsListForUi = state.classes.filter((c) => taughtClassIdsForSubj.has(String(c.id)));
+          if (clsListForUi.length > 0 && !clsListForUi.some((c) => String(c.id) === String(state.grades.classId))) {
+            state.grades.classId = String(clsListForUi[0].id);
+          } else if (clsListForUi.length === 0) {
+            state.grades.classId = '';
+          }
+        } else {
+          clsListForUi = state.classes.filter((c) => gradeScope.gradeRecapClassIds.has(Number(c.id)));
+          subjListForUi =
+            gradeScope.assignedSubjectIds.size > 0
+              ? state.subjects.filter((s) => gradeScope.assignedSubjectIds.has(Number(s.id)))
+              : state.subjects;
+          if (clsListForUi.length > 0 && !clsListForUi.some((c) => String(c.id) === String(state.grades.classId))) {
+            state.grades.classId = String(clsListForUi[0].id);
+          } else if (clsListForUi.length === 0) {
+            state.grades.classId = '';
+          }
+          if (subjListForUi.length > 0 && !subjListForUi.some((s) => String(s.id) === String(state.grades.subjectId))) {
+            state.grades.subjectId = String(subjListForUi[0].id);
+          } else if (subjListForUi.length === 0) {
+            state.grades.subjectId = '';
+          }
+        }
       }
     }
 
@@ -3650,7 +3962,7 @@
             return '<option value="' + s.id + '"' + (String(s.id) === String(state.grades.subjectId) ? ' selected' : '') + '>' + esc(s.name) + ' (' + esc(s.code) + ')</option>';
           })
           .join('')
-      : '<option value="">' + (tab === 'input' ? 'Belum ada mapel yang Anda ampu' : 'Belum ada mata pelajaran terdaftar') + '</option>';
+      : '<option value="">' + (tab === 'input' ? 'Belum ada mapel yang Anda ampu' : 'Belum ada mata pelajaran tersedia') + '</option>';
 
     const clsOpts = clsListForUi.length
       ? clsListForUi
@@ -3658,15 +3970,17 @@
             const matchedAssign = myAssignments.find(
               (a) => String(a.subject_id) === String(state.grades.subjectId) && String(a.class_id) === String(c.id)
             );
-            const dayTag = matchedAssign ? ' [' + matchedAssign.day_of_week + ']' : '';
-            return '<option value="' + c.id + '"' + (String(c.id) === String(state.grades.classId) ? ' selected' : '') + '>Kelas ' + esc(c.name) + esc(dayTag) + '</option>';
+            const isHomeroom = gradeScope.homeroomClassIds && gradeScope.homeroomClassIds.has(Number(c.id));
+            const dayTag = tab !== 'class_recap' && matchedAssign ? ' [' + matchedAssign.day_of_week + ']' : '';
+            const waliTag = isHomeroom ? ' (Perwalian Anda)' : '';
+            return '<option value="' + c.id + '"' + (String(c.id) === String(state.grades.classId) ? ' selected' : '') + '>Kelas ' + esc(c.name) + esc(waliTag) + esc(dayTag) + '</option>';
           })
           .join('')
-      : '<option value="">' + (tab === 'input' ? 'Belum ada kelas sesuai jadwal Anda' : 'Belum ada kelas terdaftar') + '</option>';
+      : '<option value="">Belum ada kelas sesuai penugasan Anda</option>';
 
     if (!skipFetch && tab === 'class_recap') {
       state.grades.scheduleAccess = null;
-      if (state.grades.classId) {
+      if (state.grades.classId && clsListForUi.length > 0) {
         const res = await api.request(
           '/grades/class-recap?classId=' +
             encodeURIComponent(state.grades.classId) +
@@ -3686,6 +4000,8 @@
       !skipFetch &&
       state.grades.subjectId &&
       state.grades.classId &&
+      clsListForUi.length > 0 &&
+      subjListForUi.length > 0 &&
       (tab !== 'input' || myAssignments.length > 0)
     ) {
       const res = await api.request(
@@ -4089,16 +4405,30 @@
         '    <button type="button" class="segmented-btn ' + (tab === 'class_recap' ? 'active' : '') + '" data-grtab="class_recap">Rekap Lintas Mapel Kelas</button>' +
         '  </div>' +
         '</div>'
-      : '';
+      : isPureBk
+        ? '<div class="alert alert-info py-2 px-3 small mb-3"><i class="bi bi-eye me-1"></i><strong>Mode Rekap Nilai Lintas Mapel (Guru BK):</strong> Guru BK tidak mengajar mapel sehingga tidak dapat menginput nilai atau melihat rekap per mapel. Anda hanya dapat memantau rekap nilai lintas mapel pada kelas penugasan Anda: <strong>' +
+          esc(gradeScope.label) +
+          '</strong>.</div>'
+        : tab !== 'input'
+          ? '<div class="alert alert-light border py-2 px-3 small mb-3 text-secondary"><i class="bi bi-funnel me-1 text-success"></i><strong>Cakupan Kelas Rekap Nilai Anda:</strong> ' +
+            esc(clsListForUi.length ? clsListForUi.map((c) => c.name).join(', ') : 'Belum ada kelas yang ditugaskan kepada Anda') +
+            '</div>'
+          : '';
+
+    const filterDropdownsHtml =
+      tab === 'class_recap'
+        ? '<select id="gr-cls" class="form-select form-select-sm" style="width:auto;">' + clsOpts + '</select>'
+        : isWaliKelas && tab === 'recap'
+          ? '<select id="gr-cls" class="form-select form-select-sm" style="width:auto;">' + clsOpts + '</select>' +
+            '<select id="gr-subj" class="form-select form-select-sm" style="width:auto;">' + subjOpts + '</select>'
+          : '<select id="gr-subj" class="form-select form-select-sm" style="width:auto;">' + subjOpts + '</select>' +
+            '<select id="gr-cls" class="form-select form-select-sm" style="width:auto;">' + clsOpts + '</select>';
 
     container.innerHTML =
       adminGradesTabBar +
       '<div class="surface-card p-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">' +
       '  <div class="d-flex flex-wrap align-items-center gap-2">' +
-      (tab !== 'class_recap'
-        ? '<select id="gr-subj" class="form-select form-select-sm" style="width:auto;">' + subjOpts + '</select>'
-        : '') +
-      '    <select id="gr-cls" class="form-select form-select-sm" style="width:auto;">' + clsOpts + '</select>' +
+      filterDropdownsHtml +
       '    <select id="gr-sem" class="form-select form-select-sm" style="width:auto;"><option value="GANJIL"' + (state.grades.semester === 'GANJIL' ? ' selected' : '') + '>Semester Ganjil</option><option value="GENAP"' + (state.grades.semester === 'GENAP' ? ' selected' : '') + '>Semester Genap</option></select>' +
       '    <select id="gr-year" class="form-select form-select-sm font-mono" style="width:auto;" title="Tahun Ajaran">' + buildAcademicYearOptionsHtml(state.grades.academicYear) + '</select>' +
       '  </div>' +
@@ -4368,6 +4698,10 @@
 
     container.querySelectorAll('.btn-gr-exp').forEach(function (btn) {
       btn.addEventListener('click', function () {
+        if (!state.grades.classId || (tab !== 'class_recap' && !state.grades.subjectId)) {
+          showToast('Belum ada kelas atau mata pelajaran yang dapat diekspor.', 'warning');
+          return;
+        }
         const fmt = btn.getAttribute('data-fmt');
         const mode = btn.getAttribute('data-mode') || 'detail';
         const q =
@@ -4392,6 +4726,10 @@
     });
 
     document.getElementById('btn-gr-print').addEventListener('click', function () {
+      if (!state.grades.classId || (tab !== 'class_recap' && !state.grades.subjectId)) {
+        showToast('Belum ada kelas atau mata pelajaran untuk pratinjau cetak.', 'warning');
+        return;
+      }
       const subj = state.subjects.find((s) => String(s.id) === String(state.grades.subjectId));
       const cls = state.classes.find((c) => String(c.id) === String(state.grades.classId));
       const metaSub =
@@ -4930,8 +5268,11 @@
     const scopeInfo = getCoachingScopeInfo();
     const coachingScopeBanner = !isAdmin
       ? '<div class="surface-muted px-3 py-2 mb-3 small d-flex flex-wrap align-items-center justify-content-between gap-2">' +
-        '  <div><i class="bi bi-shield-check text-success me-1"></i><strong>Cakupan Data Pembinaan:</strong> ' +
+        '  <div><i class="bi bi-shield-check text-success me-1"></i><strong>Cakupan Daftar Pembinaan:</strong> ' +
         esc(scopeInfo.label) +
+        (tab === 'cases' || tab === 'positives'
+          ? ' <span class="text-secondary">· Pencatatan Pelanggaran &amp; Catatan Positif terbuka untuk seluruh siswa.</span>'
+          : '') +
         '</div>' +
         (!scopeInfo.all && scopeInfo.classIds && scopeInfo.classIds.size === 0
           ? '<span class="text-warning-emphasis fw-medium">Hubungi Administrator untuk penetapan kelas/jenjang penugasan Anda.</span>'
@@ -7870,6 +8211,9 @@
     const madrasahPreviewHtml = s.has_logo_madrasah && s.logo_madrasah_url
       ? '<img src="' + esc(s.logo_madrasah_url) + '" alt="Logo Madrasah" style="width:72px;height:72px;object-fit:contain;" referrerpolicy="no-referrer"/>'
       : '<img src="/assets/images/mansageka_emblem_1796887533532.jpg" alt="Logo Default Madrasah" style="width:72px;height:72px;object-fit:contain;" referrerpolicy="no-referrer"/>';
+    const faviconPreviewSrc = getFaviconSrc();
+    const faviconPreviewHtml =
+      '<img src="' + esc(faviconPreviewSrc) + '" alt="Favicon Aplikasi" style="width:48px;height:48px;object-fit:contain;" referrerpolicy="no-referrer"/>';
 
     const academicYearOptionsHtml = buildAcademicYearOptionsHtml(s.active_academic_year || '2026/2027');
 
@@ -7902,8 +8246,8 @@
       '    </form>' +
       '  </div></div>' +
       '  <div class="col-lg-5"><div class="surface-card p-4 h-100">' +
-      '    <h3 class="h6 fw-bold mb-1">Pengaturan Logo Kemenag &amp; Logo Madrasah</h3>' +
-      '    <p class="small text-secondary mb-3">Format PNG atau JPG/JPEG (maks. 2 MB). Kedua logo tampil otomatis pada Kop Surat pratinjau cetak, Word (.docx), PDF, dan berita acara.</p>' +
+      '    <h3 class="h6 fw-bold mb-1">Pengaturan Logo &amp; Favicon Aplikasi</h3>' +
+      '    <p class="small text-secondary mb-3">Logo Kemenag &amp; Madrasah (PNG/JPG maks. 2 MB) tampil pada Kop Surat, Word (.docx), PDF, dan portal. Favicon (PNG/ICO/JPG maks. 1 MB) tampil sebagai ikon tab browser.</p>' +
       '    <form id="form-logos">' +
       '      <div class="mb-3 pb-3 border-bottom">' +
       '        <div class="d-flex justify-content-between align-items-center mb-2">' +
@@ -7915,7 +8259,7 @@
       '          <div class="flex-grow-1"><input type="file" id="set-logo-kemenag" accept="image/png,image/jpeg" class="form-control form-control-sm" /><div class="form-text">Kosongkan jika tidak mengubah Logo Kemenag.</div></div>' +
       '        </div>' +
       '      </div>' +
-      '      <div class="mb-3">' +
+      '      <div class="mb-3 pb-3 border-bottom">' +
       '        <div class="d-flex justify-content-between align-items-center mb-2">' +
       '          <label for="set-logo-madrasah" class="form-label small fw-semibold mb-0">2. Logo Madrasah (Kanan Kop &amp; Portal)</label>' +
       (s.has_logo_madrasah ? '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-logo" data-type="madrasah">Reset Default</button>' : '') +
@@ -7925,7 +8269,17 @@
       '          <div class="flex-grow-1"><input type="file" id="set-logo-madrasah" accept="image/png,image/jpeg" class="form-control form-control-sm" /><div class="form-text">Kosongkan jika tidak mengubah Logo Madrasah.</div></div>' +
       '        </div>' +
       '      </div>' +
-      '      <button type="submit" class="btn btn-sm btn-emerald w-100"><i class="bi bi-image me-1"></i>Unggah &amp; Simpan Logo</button>' +
+      '      <div class="mb-3">' +
+      '        <div class="d-flex justify-content-between align-items-center mb-2">' +
+      '          <label for="set-favicon" class="form-label small fw-semibold mb-0">3. Favicon (Ikon Tab Browser)</label>' +
+      (s.has_favicon ? '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-logo" data-type="favicon">Reset Default</button>' : '') +
+      '        </div>' +
+      '        <div class="d-flex align-items-center gap-3">' +
+      '          <div class="border rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0" style="width:84px;height:84px;padding:4px;">' + faviconPreviewHtml + '</div>' +
+      '          <div class="flex-grow-1"><input type="file" id="set-favicon" accept=".ico,image/x-icon,image/vnd.microsoft.icon,image/png,image/jpeg" class="form-control form-control-sm" /><div class="form-text">' + (s.has_favicon ? 'Menggunakan Favicon kustom.' : 'Menggunakan bawaan (Logo Madrasah).') + ' Format PNG, ICO, atau JPG (maks. 1 MB).</div></div>' +
+      '        </div>' +
+      '      </div>' +
+      '      <button type="submit" class="btn btn-sm btn-emerald w-100"><i class="bi bi-image me-1"></i>Unggah &amp; Simpan Logo / Favicon</button>' +
       '    </form>' +
       '  </div></div>' +
       '</div>';
@@ -7982,18 +8336,32 @@
         e.preventDefault();
         const kFile = document.getElementById('set-logo-kemenag').files[0];
         const mFile = document.getElementById('set-logo-madrasah').files[0];
-        if (!kFile && !mFile) {
-          showToast('Pilih minimal satu file Logo Kemenag atau Logo Madrasah (PNG/JPG).', 'warning');
+        const fFile = document.getElementById('set-favicon').files[0];
+        if (!kFile && !mFile && !fFile) {
+          showToast('Pilih minimal satu file Logo atau Favicon (PNG/JPG/ICO).', 'warning');
+          return;
+        }
+        if (kFile && kFile.size > 2 * 1024 * 1024) {
+          showToast('Ukuran Logo Kemenag melebihi batas maksimum 2 MB.', 'warning');
+          return;
+        }
+        if (mFile && mFile.size > 2 * 1024 * 1024) {
+          showToast('Ukuran Logo Madrasah melebihi batas maksimum 2 MB.', 'warning');
+          return;
+        }
+        if (fFile && fFile.size > 1 * 1024 * 1024) {
+          showToast('Ukuran Favicon melebihi batas maksimum 1 MB.', 'warning');
           return;
         }
         try {
           const payload = {};
           if (kFile) payload.logo_kemenag = await fileToBase64(kFile);
           if (mFile) payload.logo_madrasah = await fileToBase64(mFile);
+          if (fFile) payload.favicon_data = await fileToBase64(fFile);
           const res = await api.request('/settings/logos', { method: 'POST', body: payload });
           state.settings = res.settings;
           applyBrandLogos();
-          showToast('Logo Kemenag & Madrasah berhasil disimpan.', 'success');
+          showToast('Logo / Favicon aplikasi berhasil disimpan.', 'success');
           renderSettings(container);
         } catch (err) {
           showToast(err.message, 'danger');
@@ -8004,13 +8372,26 @@
     container.querySelectorAll('.btn-del-logo').forEach(function (btn) {
       btn.addEventListener('click', function () {
         const type = btn.getAttribute('data-type');
-        const label = type === 'kemenag' ? 'Logo Kemenag' : 'Logo Madrasah';
-        showConfirm('Hapus ' + label, 'Hapus ' + label + ' saat ini?', async function () {
+        const label =
+          type === 'kemenag'
+            ? 'Logo Kemenag'
+            : type === 'favicon'
+              ? 'Favicon'
+              : 'Logo Madrasah';
+        const isReset = type === 'madrasah' || type === 'favicon';
+        const modalTitle = (isReset ? 'Reset ' : 'Hapus ') + label;
+        const modalMsg = isReset
+          ? 'Kembalikan ' + label + ' ke tampilan bawaan?'
+          : 'Hapus ' + label + ' saat ini?';
+        showConfirm(modalTitle, modalMsg, async function () {
           try {
             const res = await api.request('/settings/logos/' + type, { method: 'DELETE' });
             state.settings = res.settings;
             applyBrandLogos();
-            showToast(label + ' berhasil dihapus.', 'success');
+            showToast(
+              label + (isReset ? ' berhasil dikembalikan ke bawaan.' : ' berhasil dihapus.'),
+              'success'
+            );
             renderSettings(container);
           } catch (err) {
             showToast(err.message, 'danger');
@@ -8291,14 +8672,12 @@
   }
 
   function openNewViolationModal() {
-    const scope = getCoachingScopeInfo();
-    const allowedIds = scope.all ? null : scope.classIds;
     const clsEl = document.getElementById('nv-class');
     if (clsEl) {
-      clsEl.innerHTML = classFilterOptionsForModal(allowedIds);
+      clsEl.innerHTML = classFilterOptionsForModal(null);
       clsEl.value = '';
     }
-    document.getElementById('nv-student').innerHTML = activeStudentOptions('', allowedIds);
+    document.getElementById('nv-student').innerHTML = activeStudentOptions('', null);
     document.getElementById('nv-catalog').value = '';
     syncViolationCatalogOptions();
     document.getElementById('nv-date').value = getTodayDate();
@@ -8479,14 +8858,12 @@
   }
 
   function openPositiveModal() {
-    const scope = getCoachingScopeInfo();
-    const allowedIds = scope.all ? null : scope.classIds;
     const clsEl = document.getElementById('pos-class');
     if (clsEl) {
-      clsEl.innerHTML = classFilterOptionsForModal(allowedIds);
+      clsEl.innerHTML = classFilterOptionsForModal(null);
       clsEl.value = '';
     }
-    document.getElementById('pos-student').innerHTML = activeStudentOptions('', allowedIds);
+    document.getElementById('pos-student').innerHTML = activeStudentOptions('', null);
     const posCatEl = document.getElementById('pos-catalog');
     if (posCatEl) posCatEl.value = '';
     syncPositiveCatalogOptions();
