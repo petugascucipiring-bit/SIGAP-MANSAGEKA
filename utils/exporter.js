@@ -29,7 +29,7 @@ function buildWordKopParagraphs(settings) {
   const schoolAddr =
     settings && settings.school_address
       ? settings.school_address
-      : 'Jl. Baron KM 2, Siraman, Wonosari, Gunungkidul, DIY 55851';
+      : 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813';
   const kemenag = decodeStoredLogo(settings && settings.logo_kemenag);
   const madrasah = decodeStoredLogo(settings && settings.logo_madrasah);
 
@@ -123,7 +123,7 @@ function drawPdfKopHeader(doc, settings, margin, pageWidth) {
   const schoolAddr =
     settings && settings.school_address
       ? settings.school_address
-      : 'Jl. Baron KM 2, Siraman, Wonosari, Gunungkidul, DIY 55851';
+      : 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813';
   const kemenag = decodeStoredLogo(settings && settings.logo_kemenag);
   const madrasah = decodeStoredLogo(settings && settings.logo_madrasah);
 
@@ -671,7 +671,7 @@ async function sendBeritaAcaraWord({ res, filename, settings, minute, caseData }
   const schoolAddr =
     settings && settings.school_address
       ? settings.school_address
-      : 'Jl. Baron KM 2, Siraman, Wonosari, Gunungkidul, DIY 55851';
+      : 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813';
   const pairs = buildBeritaAcaraPairs(minute, caseData);
 
   const doc = new Document({
@@ -813,7 +813,7 @@ function sendBeritaAcaraPdf({ res, filename, settings, minute, caseData }) {
   const schoolAddr =
     settings && settings.school_address
       ? settings.school_address
-      : 'Jl. Baron KM 2, Siraman, Wonosari, Gunungkidul, DIY 55851';
+      : 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813';
   const pairs = buildBeritaAcaraPairs(minute, caseData);
 
   const doc = new PDFDocument({ size: 'A4', margin: 48 });

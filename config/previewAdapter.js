@@ -184,7 +184,7 @@ function createPreviewAdapter() {
       app_settings: {
         id: 1,
         school_name: 'MAN 1 Gunungkidul',
-        school_address: 'Jl. Baron KM 2, Siraman, Wonosari, Gunungkidul, DIY 55851',
+        school_address: 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813',
         app_name: 'SIGAP MANSAGEKA',
         active_academic_year: '2026/2027',
         active_semester: 'GANJIL',
@@ -383,6 +383,10 @@ function createPreviewAdapter() {
       }
       if (store.app_settings.kakemenag_nip === undefined) {
         store.app_settings.kakemenag_nip = '';
+        dirty = true;
+      }
+      if (store.app_settings.school_address === 'Jl. Baron KM 2, Siraman, Wonosari, Gunungkidul, DIY 55851') {
+        store.app_settings.school_address = 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813';
         dirty = true;
       }
     }
@@ -965,25 +969,47 @@ function createPreviewAdapter() {
       saveStore(store);
       return true;
     },
-    async listSubjectSessions(assignmentId) {
+    async listSubjectSessions(assignmentId, { academicYear, semester } = {}) {
       const store = loadStore();
+      const yr = String(academicYear || store.app_settings.active_academic_year || '2026/2027').trim();
+      const rawSem = String(semester || store.app_settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       return store.subject_sessions
-        .filter((s) => s.assignment_id === Number(assignmentId))
+        .filter((s) => {
+          if (s.assignment_id !== Number(assignmentId)) return false;
+          const sYr = String(s.academic_year || store.app_settings.active_academic_year || '2026/2027').trim();
+          const sSem =
+            s.semester ||
+            (Number(String(s.session_date || '').slice(5, 7)) >= 7 ? 'GANJIL' : 'GENAP');
+          return sYr === yr && sSem === sem;
+        })
         .sort((a, b) => b.meeting_number - a.meeting_number);
     },
     async findSubjectSessionById(sessionId) {
       const store = loadStore();
       return store.subject_sessions.find((s) => s.id === Number(sessionId)) || null;
     },
-    async createNextSubjectSession({ assignmentId, sessionDate, topic, userId }) {
+    async createNextSubjectSession({ assignmentId, sessionDate, topic, academicYear, semester, userId }) {
       const store = loadStore();
       const assign = store.teaching_assignments.find((ta) => ta.id === Number(assignmentId));
       if (!assign) return null;
-      const existing = store.subject_sessions.filter((s) => s.assignment_id === Number(assignmentId));
+      const yr = String(academicYear || store.app_settings.active_academic_year || '2026/2027').trim();
+      const rawSem = String(semester || store.app_settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
+      const existing = store.subject_sessions.filter((s) => {
+        if (s.assignment_id !== Number(assignmentId)) return false;
+        const sYr = String(s.academic_year || store.app_settings.active_academic_year || '2026/2027').trim();
+        const sSem =
+          s.semester ||
+          (Number(String(s.session_date || '').slice(5, 7)) >= 7 ? 'GANJIL' : 'GENAP');
+        return sYr === yr && sSem === sem;
+      });
       const maxMeeting = existing.reduce((m, s) => Math.max(m, s.meeting_number), 0);
       const sess = {
         id: nextId(store, 'subject_sessions'),
         assignment_id: Number(assignmentId),
+        academic_year: yr,
+        semester: sem,
         meeting_number: maxMeeting + 1,
         session_date: formatDateValue(sessionDate) || getTodayDateString(),
         topic: String(topic || '').trim(),
@@ -1041,6 +1067,8 @@ function createPreviewAdapter() {
           return a.attendance_date === targetDate;
         });
         if (existing) {
+          existing.academic_year = yr;
+          existing.semester = sem;
           existing.status = item.status;
           existing.keterangan = String(item.keterangan || '').trim();
           existing.recorded_by = userId || null;
@@ -1370,7 +1398,7 @@ function createPreviewAdapter() {
       saveStore(store);
       return true;
     },
-    async listViolationCases({ stage, severity, studentId } = {}) {
+    async listViolationCases({ stage, severity, studentId, semester } = {}) {
       const store = loadStore();
       const stuMap = new Map(store.students.map((s) => [s.id, s]));
       const clsMap = new Map(store.classes.map((c) => [c.id, c]));
@@ -1478,12 +1506,22 @@ function createPreviewAdapter() {
       if (stage) list = list.filter((x) => x.current_stage === stage);
       if (severity) list = list.filter((x) => x.severity === severity);
       if (studentId) list = list.filter((x) => x.student_id === Number(studentId));
+      if (semester === 'GANJIL' || semester === 'GENAP') {
+        list = list.filter((x) => {
+          const itemSem =
+            x.semester ||
+            (Number(String(x.occurred_on || '').slice(5, 7)) >= 7 ? 'GANJIL' : 'GENAP');
+          return itemSem === semester;
+        });
+      }
       return list.sort((a, b) => b.id - a.id);
     },
-    async createViolationCase({ student_id, severity, manual_criteria, catalog_id, description, occurred_on, initial_stage, reported_by }) {
+    async createViolationCase({ student_id, severity, manual_criteria, catalog_id, description, occurred_on, semester, initial_stage, reported_by }) {
       const store = loadStore();
       const st = store.students.find((s) => s.id === Number(student_id));
       if (!st) return null;
+      const rawSem = String(semester || store.app_settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       const item = {
         id: nextId(store, 'violation_cases'),
         student_id: st.id,
@@ -1493,6 +1531,7 @@ function createPreviewAdapter() {
         catalog_id: catalog_id ? Number(catalog_id) : null,
         description: String(description || '').trim(),
         occurred_on: formatDateValue(occurred_on) || getTodayDateString(),
+        semester: sem,
         reported_by: reported_by || null,
         current_stage: initial_stage || 'GURU_MAPEL',
         mapel_count: 0,
@@ -1679,7 +1718,7 @@ function createPreviewAdapter() {
       const caseData = cases.find((c) => c.id === minute.case_id);
       return { minute, caseData };
     },
-    async listPositiveRecords({ studentId, aspect } = {}) {
+    async listPositiveRecords({ studentId, aspect, semester } = {}) {
       const store = loadStore();
       const stuMap = new Map(store.students.map((s) => [s.id, s]));
       const clsMap = new Map(store.classes.map((c) => [c.id, c]));
@@ -1692,18 +1731,30 @@ function createPreviewAdapter() {
           ...p,
           student_name: st ? st.full_name : '-',
           nis: st ? st.nis : '-',
+          class_id: st ? st.class_id : null,
           class_name: cls ? cls.name : '-',
+          grade_level: cls ? cls.grade_level : '',
           recorder_name: u ? u.full_name : 'Guru Madrasah',
         };
       });
       if (studentId) list = list.filter((x) => x.student_id === Number(studentId));
       if (aspect) list = list.filter((x) => x.aspect === aspect);
+      if (semester === 'GANJIL' || semester === 'GENAP') {
+        list = list.filter((x) => {
+          const itemSem =
+            x.semester ||
+            (Number(String(x.recorded_on || '').slice(5, 7)) >= 7 ? 'GANJIL' : 'GENAP');
+          return itemSem === semester;
+        });
+      }
       return list.sort((a, b) => b.id - a.id);
     },
-    async createPositiveRecord({ student_id, aspect, manual_criteria, description, recorded_on, recorded_by }) {
+    async createPositiveRecord({ student_id, aspect, manual_criteria, description, recorded_on, semester, recorded_by }) {
       const store = loadStore();
       const st = store.students.find((s) => s.id === Number(student_id));
       if (!st) return null;
+      const rawSem = String(semester || store.app_settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       const item = {
         id: nextId(store, 'positive_records'),
         student_id: st.id,
@@ -1711,6 +1762,7 @@ function createPreviewAdapter() {
         manual_criteria: String(manual_criteria).trim(),
         description: String(description || '').trim(),
         recorded_on: formatDateValue(recorded_on) || getTodayDateString(),
+        semester: sem,
         recorded_by: recorded_by || null,
         created_at: new Date().toISOString(),
       };
@@ -1718,7 +1770,7 @@ function createPreviewAdapter() {
       saveStore(store);
       return item;
     },
-    async listAchievements({ studentId, level } = {}) {
+    async listAchievements({ studentId, level, semester } = {}) {
       const store = loadStore();
       const stuMap = new Map(store.students.map((s) => [s.id, s]));
       const clsMap = new Map(store.classes.map((c) => [c.id, c]));
@@ -1731,18 +1783,30 @@ function createPreviewAdapter() {
           ...a,
           student_name: st ? st.full_name : '-',
           nis: st ? st.nis : '-',
+          class_id: st ? st.class_id : null,
           class_name: cls ? cls.name : '-',
+          grade_level: cls ? cls.grade_level : '',
           recorder_name: u ? u.full_name : 'Wali Kelas',
         };
       });
       if (studentId) list = list.filter((x) => x.student_id === Number(studentId));
       if (level) list = list.filter((x) => x.level === level);
+      if (semester === 'GANJIL' || semester === 'GENAP') {
+        list = list.filter((x) => {
+          const itemSem =
+            x.semester ||
+            (Number(String(x.achieved_on || '').slice(5, 7)) >= 7 ? 'GANJIL' : 'GENAP');
+          return itemSem === semester;
+        });
+      }
       return list.sort((a, b) => b.id - a.id);
     },
-    async createAchievement({ student_id, title, level, rank_result, organizer, achieved_on, certificate_note, recorded_by }) {
+    async createAchievement({ student_id, title, level, rank_result, organizer, achieved_on, semester, certificate_note, recorded_by }) {
       const store = loadStore();
       const st = store.students.find((s) => s.id === Number(student_id));
       if (!st) return null;
+      const rawSem = String(semester || store.app_settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       const item = {
         id: nextId(store, 'student_achievements'),
         student_id: st.id,
@@ -1751,6 +1815,7 @@ function createPreviewAdapter() {
         rank_result: String(rank_result).trim(),
         organizer: String(organizer || '').trim(),
         achieved_on: formatDateValue(achieved_on) || getTodayDateString(),
+        semester: sem,
         certificate_note: String(certificate_note || '').trim(),
         recorded_by: recorded_by || null,
         created_at: new Date().toISOString(),
@@ -1809,7 +1874,7 @@ function createPreviewAdapter() {
         priorityQueue: activeCases.slice(0, 8),
       };
     },
-    async listTeacherJournals({ userId, month } = {}) {
+    async listTeacherJournals({ userId, month, semester } = {}) {
       const store = loadStore();
       const userMap = new Map(store.users.map((u) => [Number(u.id), u]));
       let list = store.teacher_journals || [];
@@ -1818,6 +1883,14 @@ function createPreviewAdapter() {
       }
       if (month && /^\d{4}-\d{2}$/.test(String(month))) {
         list = list.filter((j) => String(j.journal_date || '').startsWith(String(month)));
+      }
+      if (semester === 'GANJIL' || semester === 'GENAP') {
+        list = list.filter((j) => {
+          const itemSem =
+            j.semester ||
+            (Number(String(j.journal_date || '').slice(5, 7)) >= 7 ? 'GANJIL' : 'GENAP');
+          return itemSem === semester;
+        });
       }
       return list
         .map((j) => {
@@ -1874,9 +1947,11 @@ function createPreviewAdapter() {
         slots: normalizedSlots,
       };
     },
-    async saveTeacherJournal({ userId, date, summaryNote, slots }) {
+    async saveTeacherJournal({ userId, date, semester, summaryNote, slots }) {
       const store = loadStore();
       const targetDate = formatDateValue(date);
+      const rawSem = String(semester || store.app_settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       if (!Array.isArray(store.teacher_journals)) store.teacher_journals = [];
       const slotList = Array.isArray(slots) ? slots : [];
       const normalizedSlots = [];
@@ -1894,6 +1969,7 @@ function createPreviewAdapter() {
         (j) => Number(j.user_id) === Number(userId) && j.journal_date === targetDate
       );
       if (idx >= 0) {
+        store.teacher_journals[idx].semester = sem;
         store.teacher_journals[idx].summary_note = String(summaryNote || '').trim();
         store.teacher_journals[idx].slots = normalizedSlots;
         store.teacher_journals[idx].updated_at = nowIso;
@@ -1902,6 +1978,7 @@ function createPreviewAdapter() {
           id: nextId(store, 'teacher_journals'),
           user_id: Number(userId),
           journal_date: targetDate,
+          semester: sem,
           summary_note: String(summaryNote || '').trim(),
           slots: normalizedSlots,
           created_at: nowIso,

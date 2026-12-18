@@ -14,7 +14,7 @@ const VALID_STATUSES = ['HADIR', 'IZIN', 'SAKIT', 'ALPA'];
 function createAttendanceRouter(db, authMiddleware) {
   const router = express.Router();
 
-  // Sesi Pertemuan Guru Mapel (Nomor Pertemuan Otomatis 1, 2, 3, ... sesuai jadwal mapel)
+  // Sesi Pertemuan Guru Mapel (Nomor Pertemuan Otomatis 1, 2, 3, ... dimulai dari 1 pada setiap semester aktif)
   router.get(
     '/attendance/sessions',
     authMiddleware.requireAuth,
@@ -29,13 +29,26 @@ function createAttendanceRouter(db, authMiddleware) {
         if (!assignment) {
           return res.status(404).json({ error: 'Jadwal mata pelajaran tidak ditemukan.' });
         }
-        const sessions = await db.listSubjectSessions(assignmentId);
+        const settings = await db.getSettings();
+        const rawSem = String(req.query.semester || settings.active_semester || 'GANJIL')
+          .trim()
+          .toUpperCase();
+        const semester = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
+        const academicYear = String(
+          req.query.academicYear || settings.active_academic_year || '2026/2027'
+        ).trim();
+        const sessions = await db.listSubjectSessions(assignmentId, {
+          academicYear,
+          semester,
+        });
         const maxMeeting = sessions.reduce(function (m, s) {
           return Math.max(m, Number(s.meeting_number || 0));
         }, 0);
         return res.json({
           assignment,
           sessions,
+          semester,
+          academicYear,
           nextMeetingNumber: maxMeeting + 1,
         });
       } catch (err) {
@@ -72,10 +85,20 @@ function createAttendanceRouter(db, authMiddleware) {
               dayCheck.reason,
           });
         }
+        const settings = await db.getSettings();
+        const rawSem = String(req.body.semester || settings.active_semester || 'GANJIL')
+          .trim()
+          .toUpperCase();
+        const semester = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
+        const academicYear = String(
+          req.body.academic_year || settings.active_academic_year || '2026/2027'
+        ).trim();
         const session = await db.createNextSubjectSession({
           assignmentId,
           sessionDate: targetDate,
           topic: req.body.topic || '',
+          academicYear,
+          semester,
           userId: req.user.id,
         });
         return res.status(201).json({ session });
@@ -186,6 +209,8 @@ function createAttendanceRouter(db, authMiddleware) {
             });
           }
         }
+        let sessionSemester;
+        let sessionYear;
         if (scope === 'GURU_MAPEL') {
           if (!sessionId) {
             return res.status(400).json({ error: 'Pilih atau buat nomor pertemuan terlebih dahulu.' });
@@ -203,6 +228,8 @@ function createAttendanceRouter(db, authMiddleware) {
           }
           classId = assign.class_id;
           date = session.session_date || date;
+          sessionSemester = session.semester;
+          sessionYear = session.academic_year;
           const dayCheck = doesDateMatchScheduleDay(date, assign.day_of_week);
           if (!dayCheck.valid) {
             return res.status(403).json({
@@ -230,13 +257,16 @@ function createAttendanceRouter(db, authMiddleware) {
           });
         }
 
+        const rawSem = req.body.semester ? String(req.body.semester).trim().toUpperCase() : sessionSemester;
+        const normalizedSem = rawSem === 'GANJIL' || rawSem === 'GENAP' ? rawSem : undefined;
+
         const result = await db.saveAttendanceBatch({
           scope,
           classId,
           sessionId,
           date,
-          academicYear: req.body.academic_year,
-          semester: req.body.semester,
+          academicYear: req.body.academic_year || sessionYear,
+          semester: normalizedSem,
           records: sanitized,
           userId: req.user.id,
         });

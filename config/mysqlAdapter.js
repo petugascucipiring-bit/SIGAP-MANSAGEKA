@@ -164,6 +164,62 @@ function createMysqlAdapter() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
     );
 
+    // Migrasi aman kolom semester & tahun ajaran pada subject_sessions agar Pertemuan ke-1 dimulai per semester aktif
+    const [ssCols] = await pool.execute(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'subject_sessions'`
+    );
+    const ssColSet = new Set(ssCols.map((c) => c.COLUMN_NAME));
+    if (!ssColSet.has('academic_year')) {
+      await pool.execute("ALTER TABLE subject_sessions ADD COLUMN academic_year VARCHAR(20) NOT NULL DEFAULT '2026/2027' AFTER assignment_id");
+    }
+    if (!ssColSet.has('semester')) {
+      await pool.execute("ALTER TABLE subject_sessions ADD COLUMN semester ENUM('GANJIL', 'GENAP') NOT NULL DEFAULT 'GANJIL' AFTER academic_year");
+      await pool.execute(
+        "UPDATE subject_sessions SET semester = CASE WHEN MONTH(session_date) >= 7 THEN 'GANJIL' ELSE 'GENAP' END"
+      );
+    }
+    const [ssIdxRows] = await pool.execute(
+      `SELECT INDEX_NAME, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS cols
+       FROM INFORMATION_SCHEMA.STATISTICS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'subject_sessions'
+       GROUP BY INDEX_NAME`
+    );
+    const ssIdxMap = new Map(ssIdxRows.map((r) => [r.INDEX_NAME, String(r.cols || '')]));
+    if (!ssIdxMap.has('uniq_assignment_sem_meeting')) {
+      if (ssIdxMap.has('uniq_assignment_meeting')) {
+        await pool.execute(
+          'ALTER TABLE subject_sessions ADD UNIQUE KEY uniq_assignment_sem_meeting (assignment_id, academic_year, semester, meeting_number), DROP INDEX uniq_assignment_meeting'
+        );
+      } else {
+        await pool.execute(
+          'ALTER TABLE subject_sessions ADD UNIQUE KEY uniq_assignment_sem_meeting (assignment_id, academic_year, semester, meeting_number)'
+        );
+      }
+    }
+
+    // Migrasi aman kolom semester pada violation_cases, positive_records, student_achievements, dan teacher_journals
+    const semMigrations = [
+      { table: 'violation_cases', dateCol: 'occurred_on' },
+      { table: 'positive_records', dateCol: 'recorded_on' },
+      { table: 'student_achievements', dateCol: 'achieved_on' },
+      { table: 'teacher_journals', dateCol: 'journal_date' },
+    ];
+    for (const mig of semMigrations) {
+      const [tCols] = await pool.execute(
+        `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+        [mig.table]
+      );
+      const tColSet = new Set(tCols.map((c) => c.COLUMN_NAME));
+      if (!tColSet.has('semester')) {
+        await pool.execute(
+          `ALTER TABLE ${mig.table} ADD COLUMN semester ENUM('GANJIL', 'GENAP') NOT NULL DEFAULT 'GANJIL'`
+        );
+        await pool.execute(
+          `UPDATE ${mig.table} SET semester = CASE WHEN MONTH(${mig.dateCol}) >= 7 THEN 'GANJIL' ELSE 'GENAP' END`
+        );
+      }
+    }
+
     const [jacTableRows] = await pool.execute(
       `SELECT COUNT(*) AS cnt
        FROM information_schema.tables
@@ -200,6 +256,12 @@ function createMysqlAdapter() {
         );
       }
     }
+
+    await pool.execute(
+      `UPDATE app_settings
+       SET school_address = 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813'
+       WHERE school_address = 'Jl. Baron KM 2, Siraman, Wonosari, Gunungkidul, DIY 55851'`
+    );
 
     const [clsRows] = await pool.execute('SELECT id, name, major_program FROM classes');
     const clsNameSet = new Set(clsRows.map((c) => String(c.name || '').trim().toUpperCase()));
@@ -353,7 +415,7 @@ function createMysqlAdapter() {
       return rows[0] || {
         id: 1,
         school_name: 'MAN 1 Gunungkidul',
-        school_address: 'Jl. Baron KM 2, Siraman, Wonosari, Gunungkidul, DIY 55851',
+        school_address: 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813',
         app_name: 'SIGAP MANSAGEKA',
         active_academic_year: '2026/2027',
         active_semester: 'GANJIL',
@@ -813,10 +875,14 @@ function createMysqlAdapter() {
       const [res] = await pool.execute('DELETE FROM teaching_assignments WHERE id = ?', [Number(id)]);
       return res.affectedRows > 0;
     },
-    async listSubjectSessions(assignmentId) {
+    async listSubjectSessions(assignmentId, { academicYear, semester } = {}) {
+      const settings = await this.getSettings();
+      const yr = String(academicYear || settings.active_academic_year || '2026/2027').trim();
+      const rawSem = String(semester || settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       const [rows] = await pool.execute(
-        'SELECT * FROM subject_sessions WHERE assignment_id = ? ORDER BY meeting_number DESC',
-        [Number(assignmentId)]
+        'SELECT * FROM subject_sessions WHERE assignment_id = ? AND academic_year = ? AND semester = ? ORDER BY meeting_number DESC',
+        [Number(assignmentId), yr, sem]
       );
       return rows.map((r) => ({ ...r, session_date: formatDateValue(r.session_date) }));
     },
@@ -827,20 +893,24 @@ function createMysqlAdapter() {
       if (!rows[0]) return null;
       return { ...rows[0], session_date: formatDateValue(rows[0].session_date) };
     },
-    async createNextSubjectSession({ assignmentId, sessionDate, topic, userId }) {
+    async createNextSubjectSession({ assignmentId, sessionDate, topic, academicYear, semester, userId }) {
       const [assignRows] = await pool.execute('SELECT id FROM teaching_assignments WHERE id = ? LIMIT 1', [
         Number(assignmentId),
       ]);
       if (!assignRows[0]) return null;
+      const settings = await this.getSettings();
+      const yr = String(academicYear || settings.active_academic_year || '2026/2027').trim();
+      const rawSem = String(semester || settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       const [maxRows] = await pool.execute(
-        'SELECT COALESCE(MAX(meeting_number), 0) AS max_num FROM subject_sessions WHERE assignment_id = ?',
-        [Number(assignmentId)]
+        'SELECT COALESCE(MAX(meeting_number), 0) AS max_num FROM subject_sessions WHERE assignment_id = ? AND academic_year = ? AND semester = ?',
+        [Number(assignmentId), yr, sem]
       );
       const nextNum = Number(maxRows[0].max_num || 0) + 1;
       const dt = formatDateValue(sessionDate) || getTodayDateString();
       const [res] = await pool.execute(
-        'INSERT INTO subject_sessions (assignment_id, meeting_number, session_date, topic, created_by) VALUES (?, ?, ?, ?, ?)',
-        [Number(assignmentId), nextNum, dt, String(topic || '').trim(), userId || null]
+        'INSERT INTO subject_sessions (assignment_id, academic_year, semester, meeting_number, session_date, topic, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [Number(assignmentId), yr, sem, nextNum, dt, String(topic || '').trim(), userId || null]
       );
       const [rows] = await pool.execute('SELECT * FROM subject_sessions WHERE id = ?', [res.insertId]);
       return { ...rows[0], session_date: formatDateValue(rows[0].session_date) };
@@ -896,7 +966,7 @@ function createMysqlAdapter() {
             `INSERT INTO attendance_records
               (student_id, class_id, attendance_scope, session_id, attendance_date, academic_year, semester, status, keterangan, recorded_by)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE status = VALUES(status), keterangan = VALUES(keterangan), recorded_by = VALUES(recorded_by)`,
+             ON DUPLICATE KEY UPDATE academic_year = VALUES(academic_year), semester = VALUES(semester), status = VALUES(status), keterangan = VALUES(keterangan), recorded_by = VALUES(recorded_by)`,
             [
               Number(item.student_id),
               Number(classId),
@@ -1282,7 +1352,7 @@ function createMysqlAdapter() {
       const [res] = await pool.execute('DELETE FROM bk_catalog WHERE id = ?', [Number(id)]);
       return res.affectedRows > 0;
     },
-    async listViolationCases({ stage, severity, studentId } = {}) {
+    async listViolationCases({ stage, severity, studentId, semester } = {}) {
       const params = [];
       const conds = [];
       if (stage) {
@@ -1296,6 +1366,10 @@ function createMysqlAdapter() {
       if (studentId) {
         conds.push('vc.student_id = ?');
         params.push(Number(studentId));
+      }
+      if (semester === 'GANJIL' || semester === 'GENAP') {
+        conds.push('vc.semester = ?');
+        params.push(semester);
       }
       const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
       const [rows] = await pool.execute(
@@ -1406,12 +1480,15 @@ function createMysqlAdapter() {
         };
       });
     },
-    async createViolationCase({ student_id, severity, manual_criteria, catalog_id, description, occurred_on, initial_stage, reported_by }) {
+    async createViolationCase({ student_id, severity, manual_criteria, catalog_id, description, occurred_on, semester, initial_stage, reported_by }) {
       const st = await this.findStudentById(student_id);
       if (!st) return null;
+      const settings = await this.getSettings();
+      const rawSem = String(semester || settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       const [res] = await pool.execute(
-        `INSERT INTO violation_cases (student_id, class_id, severity, manual_criteria, catalog_id, description, occurred_on, reported_by, current_stage)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO violation_cases (student_id, class_id, severity, manual_criteria, catalog_id, description, occurred_on, semester, reported_by, current_stage)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           st.id,
           st.class_id,
@@ -1420,6 +1497,7 @@ function createMysqlAdapter() {
           catalog_id ? Number(catalog_id) : null,
           String(description || '').trim(),
           formatDateValue(occurred_on) || getTodayDateString(),
+          sem,
           reported_by || null,
           initial_stage || 'GURU_MAPEL',
         ]
@@ -1645,7 +1723,7 @@ function createMysqlAdapter() {
       const caseData = cases.find((c) => c.id === minute.case_id);
       return { minute, caseData };
     },
-    async listPositiveRecords({ studentId, aspect } = {}) {
+    async listPositiveRecords({ studentId, aspect, semester } = {}) {
       const params = [];
       const conds = [];
       if (studentId) {
@@ -1656,9 +1734,13 @@ function createMysqlAdapter() {
         conds.push('pr.aspect = ?');
         params.push(aspect);
       }
+      if (semester === 'GANJIL' || semester === 'GENAP') {
+        conds.push('pr.semester = ?');
+        params.push(semester);
+      }
       const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
       const [rows] = await pool.execute(
-        `SELECT pr.*, s.full_name AS student_name, s.nis, c.name AS class_name,
+        `SELECT pr.*, s.full_name AS student_name, s.nis, s.class_id, c.name AS class_name, c.grade_level,
           COALESCE(u.full_name, 'Guru Madrasah') AS recorder_name
          FROM positive_records pr
          JOIN students s ON s.id = pr.student_id
@@ -1670,24 +1752,28 @@ function createMysqlAdapter() {
       );
       return rows.map((r) => ({ ...r, recorded_on: formatDateValue(r.recorded_on) }));
     },
-    async createPositiveRecord({ student_id, aspect, manual_criteria, description, recorded_on, recorded_by }) {
+    async createPositiveRecord({ student_id, aspect, manual_criteria, description, recorded_on, semester, recorded_by }) {
       const st = await this.findStudentById(student_id);
       if (!st) return null;
+      const settings = await this.getSettings();
+      const rawSem = String(semester || settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       const [res] = await pool.execute(
-        'INSERT INTO positive_records (student_id, aspect, manual_criteria, description, recorded_on, recorded_by) VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT INTO positive_records (student_id, aspect, manual_criteria, description, recorded_on, semester, recorded_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [
           st.id,
           aspect,
           String(manual_criteria).trim(),
           String(description || '').trim(),
           formatDateValue(recorded_on) || getTodayDateString(),
+          sem,
           recorded_by || null,
         ]
       );
       const [rows] = await pool.execute('SELECT * FROM positive_records WHERE id = ?', [res.insertId]);
       return { ...rows[0], recorded_on: formatDateValue(rows[0].recorded_on) };
     },
-    async listAchievements({ studentId, level } = {}) {
+    async listAchievements({ studentId, level, semester } = {}) {
       const params = [];
       const conds = [];
       if (studentId) {
@@ -1698,9 +1784,13 @@ function createMysqlAdapter() {
         conds.push('sa.level = ?');
         params.push(level);
       }
+      if (semester === 'GANJIL' || semester === 'GENAP') {
+        conds.push('sa.semester = ?');
+        params.push(semester);
+      }
       const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
       const [rows] = await pool.execute(
-        `SELECT sa.*, s.full_name AS student_name, s.nis, c.name AS class_name,
+        `SELECT sa.*, s.full_name AS student_name, s.nis, s.class_id, c.name AS class_name, c.grade_level,
           COALESCE(u.full_name, 'Wali Kelas') AS recorder_name
          FROM student_achievements sa
          JOIN students s ON s.id = sa.student_id
@@ -1712,11 +1802,14 @@ function createMysqlAdapter() {
       );
       return rows.map((r) => ({ ...r, achieved_on: formatDateValue(r.achieved_on) }));
     },
-    async createAchievement({ student_id, title, level, rank_result, organizer, achieved_on, certificate_note, recorded_by }) {
+    async createAchievement({ student_id, title, level, rank_result, organizer, achieved_on, semester, certificate_note, recorded_by }) {
       const st = await this.findStudentById(student_id);
       if (!st) return null;
+      const settings = await this.getSettings();
+      const rawSem = String(semester || settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       const [res] = await pool.execute(
-        'INSERT INTO student_achievements (student_id, title, level, rank_result, organizer, achieved_on, certificate_note, recorded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO student_achievements (student_id, title, level, rank_result, organizer, achieved_on, semester, certificate_note, recorded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           st.id,
           String(title).trim(),
@@ -1724,6 +1817,7 @@ function createMysqlAdapter() {
           String(rank_result).trim(),
           String(organizer || '').trim(),
           formatDateValue(achieved_on) || getTodayDateString(),
+          sem,
           String(certificate_note || '').trim(),
           recorded_by || null,
         ]
@@ -1799,7 +1893,7 @@ function createMysqlAdapter() {
         priorityQueue: activeCases.slice(0, 8),
       };
     },
-    async listTeacherJournals({ userId, month } = {}) {
+    async listTeacherJournals({ userId, month, semester } = {}) {
       const params = [];
       const conds = [];
       if (userId !== undefined && userId !== null && userId !== '' && String(userId).toUpperCase() !== 'ALL') {
@@ -1813,6 +1907,10 @@ function createMysqlAdapter() {
         const monthBounds = getMonthDateBounds(month);
         conds.push('tj.journal_date >= ? AND tj.journal_date <= ?');
         params.push(monthBounds.start, monthBounds.end);
+      }
+      if (semester === 'GANJIL' || semester === 'GENAP') {
+        conds.push('tj.semester = ?');
+        params.push(semester);
       }
       const whereClause = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
       const [jRows] = await pool.execute(
@@ -1905,16 +2003,19 @@ function createMysqlAdapter() {
         slots: normalizedSlots,
       };
     },
-    async saveTeacherJournal({ userId, date, summaryNote, slots }) {
+    async saveTeacherJournal({ userId, date, semester, summaryNote, slots }) {
       const targetDate = formatDateValue(date);
+      const settings = await this.getSettings();
+      const rawSem = String(semester || settings.active_semester || 'GANJIL').trim().toUpperCase();
+      const sem = rawSem === 'GENAP' ? 'GENAP' : 'GANJIL';
       const conn = await pool.getConnection();
       try {
         await conn.beginTransaction();
         await conn.execute(
-          `INSERT INTO teacher_journals (user_id, journal_date, summary_note)
-           VALUES (?, ?, ?)
-           ON DUPLICATE KEY UPDATE summary_note = VALUES(summary_note), updated_at = CURRENT_TIMESTAMP`,
-          [Number(userId), targetDate, String(summaryNote || '').trim()]
+          `INSERT INTO teacher_journals (user_id, journal_date, semester, summary_note)
+           VALUES (?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE semester = VALUES(semester), summary_note = VALUES(summary_note), updated_at = CURRENT_TIMESTAMP`,
+          [Number(userId), targetDate, sem, String(summaryNote || '').trim()]
         );
         const [jRows] = await conn.execute(
           'SELECT id FROM teacher_journals WHERE user_id = ? AND journal_date = ? LIMIT 1',

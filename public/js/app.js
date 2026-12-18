@@ -69,6 +69,7 @@
     att: {
       tab: 'daily',
       scope: 'WALI_KELAS',
+      semester: 'GANJIL',
       classId: '',
       assignmentId: '',
       sessionId: '',
@@ -88,6 +89,7 @@
     },
     grades: {
       tab: 'input',
+      inputSubTab: 'TUGAS',
       subjectId: '',
       classId: '',
       semester: 'GANJIL',
@@ -104,6 +106,7 @@
     },
     coaching: {
       tab: 'cases',
+      semester: 'GANJIL',
       stageFilter: '',
       severityFilter: '',
       aspectFilter: '',
@@ -129,6 +132,7 @@
     },
     journal: {
       tab: 'daily',
+      semester: 'GANJIL',
       adminUserId: 'ALL',
       date: '',
       month: '',
@@ -148,6 +152,12 @@
     },
     adminMenuExpanded: true,
     recapMenuExpanded: true,
+    userMenuExpanded: {
+      attendance: false,
+      grades: false,
+      coaching: false,
+      journal: false,
+    },
     layoutMode: 'classic',
     brightnessMode: 'auto',
     dynamicColor: 'auto',
@@ -497,7 +507,13 @@
       return true;
     }
     if (c.current_stage === 'GURU_BK') {
-      return hasRole('GURU_BK') && Boolean(c.delegated_from_walikelas) && Number(c.bk_count || 0) < 3;
+      if (!hasRole('GURU_BK') || !Boolean(c.delegated_from_walikelas) || Number(c.bk_count || 0) >= 3) {
+        return false;
+      }
+      const bkIds = Array.isArray(state.user.assigned_class_ids)
+        ? state.user.assigned_class_ids.map((id) => Number(id))
+        : [];
+      return bkIds.includes(Number(c.class_id));
     }
     if (c.current_stage === 'KEPALA_MADRASAH') {
       return hasRole('KEPALA_MADRASAH') && Boolean(c.delegated_from_bk);
@@ -588,6 +604,68 @@
         : 'Kepala Madrasah baru dapat menangani setelah pelimpahan dari Guru BK';
     }
     return 'Menunggu ' + (STAGE_LABELS[c.current_stage] || c.current_stage);
+  }
+
+  const ACADEMIC_YEAR_OPTIONS = ['2026/2027', '2027/2028', '2028/2029', '2029/2030'];
+
+  function buildAcademicYearOptionsHtml(selectedYear) {
+    const activeYr = (state.settings && state.settings.active_academic_year) || '2026/2027';
+    const chosen = String(selectedYear || activeYr).trim() || activeYr;
+    const list = ACADEMIC_YEAR_OPTIONS.slice();
+    if (activeYr && !list.includes(activeYr)) list.unshift(activeYr);
+    if (chosen && !list.includes(chosen)) list.unshift(chosen);
+    return list
+      .map(function (yr) {
+        return '<option value="' + esc(yr) + '"' + (yr === chosen ? ' selected' : '') + '>' + esc(yr) + '</option>';
+      })
+      .join('');
+  }
+
+  function getCoachingScopeInfo() {
+    if (!state.user) return { all: false, classIds: new Set(), classNames: [], label: '' };
+    const roles = Array.isArray(state.user.roles) ? state.user.roles : [];
+    if (roles.includes('ADMIN') || roles.includes('KEPALA_MADRASAH')) {
+      return {
+        all: true,
+        classIds: null,
+        classNames: state.classes.map((c) => c.name),
+        label: 'Seluruh kelas & jenjang madrasah',
+      };
+    }
+    const uid = Number(state.user.id);
+    const allowed = new Set();
+    const assignedIds = Array.isArray(state.user.assigned_class_ids)
+      ? state.user.assigned_class_ids.map((id) => Number(id)).filter((n) => Number.isInteger(n) && n > 0)
+      : [];
+    const myTeach = state.assignments.filter((a) => Number(a.teacher_id) === uid);
+    const myHomeroom = state.classes.filter((c) => Number(c.homeroom_teacher_id) === uid);
+
+    if (roles.includes('GURU_MAPEL')) {
+      if (myTeach.length > 0) {
+        myTeach.forEach((a) => allowed.add(Number(a.class_id)));
+      } else if (!roles.includes('GURU_BK')) {
+        assignedIds.forEach((cid) => allowed.add(cid));
+      }
+    }
+    if (roles.includes('WALI_KELAS')) {
+      myHomeroom.forEach((c) => allowed.add(Number(c.id)));
+      myTeach.forEach((a) => allowed.add(Number(a.class_id)));
+    }
+    if (roles.includes('GURU_BK')) {
+      assignedIds.forEach((cid) => allowed.add(cid));
+    }
+
+    const classNames = state.classes
+      .filter((c) => allowed.has(Number(c.id)))
+      .map((c) => c.name);
+    return {
+      all: false,
+      classIds: allowed,
+      classNames,
+      label: classNames.length
+        ? classNames.length + ' kelas (' + classNames.join(', ') + ')'
+        : 'Belum ada kelas/jenjang yang ditugaskan kepada Anda',
+    };
   }
 
   function formatRoles(roles) {
@@ -755,10 +833,15 @@
   async function enterWorkspace(user, settings) {
     state.user = user;
     if (settings) state.settings = settings;
-    state.att.recapSemester = state.settings.active_semester || 'GANJIL';
-    state.att.recapYear = state.settings.active_academic_year || '2026/2027';
-    state.grades.semester = state.settings.active_semester || 'GANJIL';
-    state.grades.academicYear = state.settings.active_academic_year || '2026/2027';
+    const activeSem = state.settings.active_semester || 'GANJIL';
+    const activeYr = state.settings.active_academic_year || '2026/2027';
+    state.att.semester = activeSem;
+    state.att.recapSemester = activeSem;
+    state.att.recapYear = activeYr;
+    state.grades.semester = activeSem;
+    state.grades.academicYear = activeYr;
+    state.coaching.semester = hasRole('ADMIN') ? '' : activeSem;
+    state.journal.semester = hasRole('ADMIN') ? '' : activeSem;
 
     applyLayoutMode(getSavedLayoutMode());
 
@@ -791,44 +874,42 @@
     });
     setAdminMenuExpanded(true);
     setRecapMenuExpanded(true);
-    document.querySelectorAll('.nav-item-btn[data-view="attendance"], .nav-item-btn[data-view="coaching"]').forEach(function (btn) {
-      btn.classList.toggle('d-none', isAdmin);
+
+    document.querySelectorAll('[data-user-group="attendance"], [data-user-group="coaching"]').forEach(function (el) {
+      el.classList.toggle('d-none', isAdmin);
     });
-    document.querySelectorAll('.nav-item-btn[data-view="grades"]').forEach(function (btn) {
-      btn.classList.toggle('d-none', isAdmin || !canAccessGrades);
+    document.querySelectorAll('[data-user-group="grades"]').forEach(function (el) {
+      el.classList.toggle('d-none', isAdmin || !canAccessGrades);
     });
-    document.querySelectorAll('.nav-item-btn[data-view="journal"]').forEach(function (btn) {
-      btn.classList.toggle('d-none', isAdmin || !canAccessJournal);
+    document.querySelectorAll('[data-user-group="journal"]').forEach(function (el) {
+      el.classList.toggle('d-none', isAdmin || !canAccessJournal);
     });
 
-    const attNavLabel = isAdmin ? 'Rekap Absensi' : canInputDailyAtt ? 'Absensi & Rekap' : 'Rekap Kehadiran';
-    const gradesNavLabel = isAdmin ? 'Rekap Nilai' : 'Entry Nilai Mapel';
-    const coachingNavLabel = isAdmin ? 'Rekap Pembinaan' : 'Pembinaan Berjenjang';
-    const journalNavLabel = isAdmin
-      ? 'Rekap Jurnal Harian'
-      : isKepmad
-        ? 'Jurnal Harian Kepala Madrasah'
-        : 'Jurnal Harian Guru';
+    // Sembunyikan submenu input untuk peran yang hanya memiliki akses rekap
+    const canInputGrades = !isAdmin && hasRole('GURU_MAPEL');
+    document.querySelectorAll('[data-user-view="attendance"][data-user-tab="daily"]').forEach(function (btn) {
+      const li = btn.closest('li');
+      if (li) li.classList.toggle('d-none', !canInputDailyAtt);
+      btn.classList.toggle('d-none', !canInputDailyAtt);
+    });
+    document.querySelectorAll('[data-user-view="grades"][data-user-tab="input"]').forEach(function (btn) {
+      const li = btn.closest('li');
+      if (li) li.classList.toggle('d-none', !canInputGrades);
+      btn.classList.toggle('d-none', !canInputGrades);
+    });
 
-    document.querySelectorAll('.nav-item-btn[data-view="attendance"]').forEach(function (btn) {
-      btn.setAttribute('title', attNavLabel);
-      const sp = btn.querySelector('span');
-      if (sp) sp.textContent = attNavLabel;
-    });
-    document.querySelectorAll('.nav-item-btn[data-view="grades"]').forEach(function (btn) {
-      btn.setAttribute('title', gradesNavLabel);
-      const sp = btn.querySelector('span');
-      if (sp) sp.textContent = gradesNavLabel;
-    });
-    document.querySelectorAll('.nav-item-btn[data-view="coaching"]').forEach(function (btn) {
-      btn.setAttribute('title', coachingNavLabel);
-      const sp = btn.querySelector('span');
-      if (sp) sp.textContent = coachingNavLabel;
-    });
-    document.querySelectorAll('.nav-item-btn[data-view="journal"]').forEach(function (btn) {
+    const journalNavLabel = isKepmad ? 'Jurnal Harian Kepala Madrasah' : 'Jurnal Harian Guru';
+    document.querySelectorAll('[data-group-toggle="journal"]').forEach(function (btn) {
       btn.setAttribute('title', journalNavLabel);
-      const sp = btn.querySelector('span');
+      const sp = btn.querySelector('.nav-label');
       if (sp) sp.textContent = journalNavLabel;
+    });
+    document.querySelectorAll('#desktop-journal-subnav .nav-submenu-heading').forEach(function (hd) {
+      hd.textContent = journalNavLabel;
+    });
+
+    ['attendance', 'grades', 'coaching', 'journal'].forEach(function (key) {
+      setUserMenuExpanded(key, false);
     });
 
     syncHeaderUserMeta();
@@ -1082,16 +1163,36 @@
       // Abaikan jika browser tidak mendukung event listener prefers-color-scheme
     }
 
+    function closeAllRailPopovers(exceptEl) {
+      document.querySelectorAll('#desktop-nav .nav-admin-group.rail-open').forEach(function (el) {
+        if (el !== exceptEl) el.classList.remove('rail-open');
+      });
+    }
+
     document.querySelectorAll('#desktop-nav .nav-item-btn, #mobile-nav .nav-item-btn, #top-layout-nav .nav-item-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        if (btn.id === 'top-admin-toggle' || btn.id === 'top-recap-toggle') {
+        if (
+          btn.id === 'top-admin-toggle' ||
+          btn.id === 'top-recap-toggle' ||
+          (btn.hasAttribute('data-group-toggle') && btn.closest('#top-layout-nav'))
+        ) {
+          return;
+        }
+        const userGroupKey = btn.getAttribute('data-group-toggle');
+        if (userGroupKey) {
+          if (btn.closest('#desktop-nav') && state.layoutMode === 'rail') {
+            const grpEl = btn.closest('.nav-admin-group');
+            closeAllRailPopovers(grpEl);
+            if (grpEl) grpEl.classList.toggle('rail-open');
+            return;
+          }
+          setUserMenuExpanded(userGroupKey, !state.userMenuExpanded[userGroupKey]);
           return;
         }
         if (btn.id === 'desktop-admin-toggle') {
           if (state.layoutMode === 'rail') {
             const grp = document.getElementById('desktop-admin-group');
-            const rgrp = document.getElementById('desktop-recap-group');
-            if (rgrp) rgrp.classList.remove('rail-open');
+            closeAllRailPopovers(grp);
             if (grp) grp.classList.toggle('rail-open');
             return;
           }
@@ -1115,8 +1216,7 @@
         if (btn.id === 'desktop-recap-toggle') {
           if (state.layoutMode === 'rail') {
             const rgrp = document.getElementById('desktop-recap-group');
-            const grp = document.getElementById('desktop-admin-group');
-            if (grp) grp.classList.remove('rail-open');
+            closeAllRailPopovers(rgrp);
             if (rgrp) rgrp.classList.toggle('rail-open');
             return;
           }
@@ -1127,18 +1227,39 @@
           setRecapMenuExpanded(!state.recapMenuExpanded);
           return;
         }
+        closeAllRailPopovers(null);
         switchView(btn.getAttribute('data-view'));
       });
     });
 
     document.querySelectorAll('#desktop-nav .nav-subitem-btn, #mobile-nav .nav-subitem-btn, #top-layout-nav .nav-subitem-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        const recapView = btn.getAttribute('data-recap-view');
-        const grp = document.getElementById('desktop-admin-group');
-        if (grp) grp.classList.remove('rail-open');
-        const rgrp = document.getElementById('desktop-recap-group');
-        if (rgrp) rgrp.classList.remove('rail-open');
+        closeAllRailPopovers(null);
 
+        const userView = btn.getAttribute('data-user-view');
+        const userTab = btn.getAttribute('data-user-tab');
+        if (userView && userTab) {
+          const topToggle = document.getElementById('top-' + userView + '-toggle');
+          if (topToggle && window.bootstrap && window.bootstrap.Dropdown) {
+            const dd = window.bootstrap.Dropdown.getInstance(topToggle);
+            if (dd) dd.hide();
+          }
+          if (userView === 'attendance') {
+            state.att.tab = userTab;
+          } else if (userView === 'grades') {
+            state.grades.tab = userTab;
+          } else if (userView === 'coaching') {
+            state.coaching.tab = userTab;
+            state.coaching.searchText = '';
+          } else if (userView === 'journal') {
+            state.journal.tab = userTab;
+          }
+          setUserMenuExpanded(userView, true);
+          switchView(userView);
+          return;
+        }
+
+        const recapView = btn.getAttribute('data-recap-view');
         if (recapView) {
           const topRecapToggle = document.getElementById('top-recap-toggle');
           if (topRecapToggle && window.bootstrap && window.bootstrap.Dropdown) {
@@ -1163,26 +1284,19 @@
     });
 
     document.addEventListener('click', function (ev) {
-      const grp = document.getElementById('desktop-admin-group');
-      if (grp && grp.classList.contains('rail-open') && !grp.contains(ev.target)) {
-        grp.classList.remove('rail-open');
-      }
-      const rgrp = document.getElementById('desktop-recap-group');
-      if (rgrp && rgrp.classList.contains('rail-open') && !rgrp.contains(ev.target)) {
-        rgrp.classList.remove('rail-open');
-      }
-    });
-
-    document.getElementById('btn-primary-context').addEventListener('click', function () {
-      if (state.currentView === 'master') openStudentModal(null);
-      else openNewViolationModal();
+      document.querySelectorAll('#desktop-nav .nav-admin-group.rail-open').forEach(function (grp) {
+        if (!grp.contains(ev.target)) {
+          grp.classList.remove('rail-open');
+        }
+      });
     });
 
     const nvClassEl = document.getElementById('nv-class');
     if (nvClassEl) {
       nvClassEl.addEventListener('change', function (e) {
         const stuEl = document.getElementById('nv-student');
-        if (stuEl) stuEl.innerHTML = activeStudentOptions(e.target.value);
+        const scope = getCoachingScopeInfo();
+        if (stuEl) stuEl.innerHTML = activeStudentOptions(e.target.value, scope.all ? null : scope.classIds);
       });
     }
 
@@ -1208,7 +1322,8 @@
     if (posClassEl) {
       posClassEl.addEventListener('change', function (e) {
         const stuEl = document.getElementById('pos-student');
-        if (stuEl) stuEl.innerHTML = activeStudentOptions(e.target.value);
+        const scope = getCoachingScopeInfo();
+        if (stuEl) stuEl.innerHTML = activeStudentOptions(e.target.value, scope.all ? null : scope.classIds);
       });
     }
 
@@ -1251,6 +1366,7 @@
             student_id: studentId,
             severity: document.getElementById('nv-severity').value,
             occurred_on: document.getElementById('nv-date').value,
+            semester: state.coaching.semester || state.settings.active_semester || 'GANJIL',
             catalog_id: document.getElementById('nv-catalog').value || null,
             manual_criteria: document.getElementById('nv-criteria').value.trim(),
             description: document.getElementById('nv-desc').value.trim(),
@@ -1302,6 +1418,7 @@
             student_id: studentId,
             aspect: document.getElementById('pos-aspect').value,
             recorded_on: document.getElementById('pos-date').value,
+            semester: state.coaching.semester || state.settings.active_semester || 'GANJIL',
             manual_criteria: document.getElementById('pos-criteria').value.trim(),
             description: document.getElementById('pos-desc').value.trim(),
           },
@@ -1331,6 +1448,7 @@
             rank_result: document.getElementById('ach-rank').value.trim(),
             organizer: document.getElementById('ach-organizer').value.trim(),
             achieved_on: document.getElementById('ach-date').value,
+            semester: state.coaching.semester || state.settings.active_semester || 'GANJIL',
             certificate_note: document.getElementById('ach-note').value.trim(),
           },
         });
@@ -2053,6 +2171,59 @@
     });
   }
 
+  function setUserMenuExpanded(groupKey, expanded) {
+    if (!state.userMenuExpanded) state.userMenuExpanded = {};
+    state.userMenuExpanded[groupKey] = Boolean(expanded);
+    document.querySelectorAll('#desktop-' + groupKey + '-toggle, #mobile-' + groupKey + '-toggle').forEach(function (btn) {
+      btn.classList.toggle('is-expanded', state.userMenuExpanded[groupKey]);
+      btn.setAttribute('aria-expanded', state.userMenuExpanded[groupKey] ? 'true' : 'false');
+    });
+    document.querySelectorAll('#desktop-' + groupKey + '-subnav, #mobile-' + groupKey + '-subnav').forEach(function (sub) {
+      sub.classList.toggle('d-none', !state.userMenuExpanded[groupKey]);
+    });
+  }
+
+  function getUserActiveTabForView(viewName) {
+    if (viewName === 'attendance') return state.att.tab || 'daily';
+    if (viewName === 'grades') return state.grades.tab || 'input';
+    if (viewName === 'coaching') return state.coaching.tab || 'cases';
+    if (viewName === 'journal') return state.journal.tab || 'daily';
+    return '';
+  }
+
+  function getUserViewBreadcrumbTitle(viewName) {
+    if (viewName === 'attendance') {
+      return state.att.tab === 'daily'
+        ? 'Absensi & Rekap · Input Absensi'
+        : 'Absensi & Rekap · Rekap Harian / Bulanan / Semester / Tahunan';
+    }
+    if (viewName === 'grades') {
+      const gLabels = {
+        input: 'Input Nilai',
+        recap: 'Rekap Nilai Mapel',
+        class_recap: 'Rekap Lintas Mapel Kelas',
+      };
+      return 'Entry Nilai Mapel · ' + (gLabels[state.grades.tab] || 'Rekap Nilai Mapel');
+    }
+    if (viewName === 'coaching') {
+      const cLabels = {
+        cases: 'Pelanggaran & Eskalasi',
+        positives: 'Catatan Positif',
+        achievements: 'Prestasi (Wali Kelas)',
+      };
+      return 'Pembinaan Berjenjang · ' + (cLabels[state.coaching.tab] || 'Pelanggaran & Eskalasi');
+    }
+    if (viewName === 'journal') {
+      const base = hasRole('KEPALA_MADRASAH') ? 'Jurnal Harian Kepala Madrasah' : 'Jurnal Harian Guru';
+      return (
+        base +
+        ' · ' +
+        (state.journal.tab === 'recap' ? 'Rekap Bulanan & Cetak Laporan' : 'Input Jurnal Harian')
+      );
+    }
+    return '';
+  }
+
   function syncAdminSidebarHighlight() {
     const isAdmin = hasRole('ADMIN');
     const isMaster = state.currentView === 'master';
@@ -2073,10 +2244,31 @@
     document.querySelectorAll('#desktop-nav .nav-subitem-btn[data-recap-view], #mobile-nav .nav-subitem-btn[data-recap-view], #top-layout-nav .nav-subitem-btn[data-recap-view]').forEach(function (btn) {
       btn.classList.toggle('active', isRecapView && btn.getAttribute('data-recap-view') === state.currentView);
     });
-    if (isMaster) {
-      const subLabel = MASTER_TAB_LABELS[state.master.tab] || 'Siswa';
-      const titleEl = document.getElementById('topbar-title');
-      if (titleEl) titleEl.textContent = 'Panel Administrasi · ' + subLabel;
+
+    // Highlight kepala menu & submenu pengguna (non-admin)
+    ['attendance', 'grades', 'coaching', 'journal'].forEach(function (groupKey) {
+      const isActiveGroup = !isAdmin && state.currentView === groupKey;
+      document.querySelectorAll('[data-group-toggle="' + groupKey + '"]').forEach(function (btn) {
+        btn.classList.toggle('active-parent', isActiveGroup);
+        btn.classList.remove('active');
+      });
+    });
+    const activeUserTab = getUserActiveTabForView(state.currentView);
+    document.querySelectorAll('[data-user-view][data-user-tab]').forEach(function (btn) {
+      const isMatch =
+        !isAdmin &&
+        btn.getAttribute('data-user-view') === state.currentView &&
+        btn.getAttribute('data-user-tab') === activeUserTab;
+      btn.classList.toggle('active', isMatch);
+    });
+
+    const titleEl = document.getElementById('topbar-title');
+    if (titleEl) {
+      if (isMaster) {
+        titleEl.textContent = 'Panel Administrasi · ' + (MASTER_TAB_LABELS[state.master.tab] || 'Siswa');
+      } else if (!isAdmin && ['attendance', 'grades', 'coaching', 'journal'].includes(state.currentView)) {
+        titleEl.textContent = getUserViewBreadcrumbTitle(state.currentView);
+      }
     }
   }
 
@@ -2101,8 +2293,12 @@
     if (isAdmin && ['attendance', 'grades', 'coaching', 'journal'].includes(viewName)) {
       setRecapMenuExpanded(true);
     }
+    if (!isAdmin && ['attendance', 'grades', 'coaching', 'journal'].includes(viewName)) {
+      setUserMenuExpanded(viewName, true);
+    }
     document.querySelectorAll('.nav-item-btn').forEach(function (btn) {
       const isToggle =
+        btn.hasAttribute('data-group-toggle') ||
         btn.id === 'desktop-admin-toggle' ||
         btn.id === 'mobile-admin-toggle' ||
         btn.id === 'top-admin-toggle' ||
@@ -2115,37 +2311,26 @@
         btn.classList.toggle('active', btn.getAttribute('data-view') === viewName);
       }
     });
-    const canInputDailyAtt = !isAdmin && hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
     const titles = {
       dashboard: isAdmin ? 'Beranda Administrator · MAN 1 Gunungkidul' : 'Beranda Eksekutif · MAN 1 Gunungkidul',
       attendance: isAdmin
         ? 'Rekapitulasi Absensi Siswa (Pratinjau & Cetak)'
-        : canInputDailyAtt
-          ? 'Absensi Siswa & Rekapitulasi'
-          : 'Rekapitulasi Kehadiran Siswa Harian',
+        : getUserViewBreadcrumbTitle('attendance'),
       grades: isAdmin
         ? 'Rekapitulasi Nilai Siswa (Pratinjau & Cetak)'
-        : 'Entry Nilai (10 Tugas, 4 UH, UTS, UAS)',
+        : getUserViewBreadcrumbTitle('grades'),
       coaching: isAdmin
         ? 'Rekapitulasi Pembinaan Berjenjang, Catatan Positif & Prestasi'
-        : 'Pembinaan Berjenjang, Catatan Positif & Prestasi',
+        : getUserViewBreadcrumbTitle('coaching'),
       journal: isAdmin
         ? 'Rekapitulasi Jurnal Harian Guru & Kepala Madrasah'
-        : hasRole('KEPALA_MADRASAH')
-          ? 'Jurnal Harian Kepala Madrasah'
-          : 'Jurnal Harian Guru',
+        : getUserViewBreadcrumbTitle('journal'),
       master: 'Panel Administrasi · ' + (MASTER_TAB_LABELS[state.master.tab] || 'Siswa'),
       settings: 'Pengaturan Aplikasi & Kop Dokumen',
       'admin-profile': 'Profil Administrator & Manajemen Akun Admin',
     };
     document.getElementById('topbar-title').textContent = titles[viewName] || 'SIGAP MANSAGEKA';
     syncAdminSidebarHighlight();
-    const primaryBtn = document.getElementById('btn-primary-context');
-    if (primaryBtn) {
-      const hidePrimary = isAdmin || viewName === 'master';
-      primaryBtn.classList.toggle('d-none', hidePrimary);
-    }
-    document.getElementById('btn-primary-context-label').textContent = 'Catat Pelanggaran';
     renderCurrentView();
   }
 
@@ -2560,11 +2745,22 @@
     let contentHtml = '';
 
     if (isDaily) {
+      const attSemester = state.att.semester || state.settings.active_semester || 'GANJIL';
+      state.att.semester = attSemester;
+      const attAcademicYear = state.settings.active_academic_year || '2026/2027';
+      const attSemLabel = attSemester === 'GENAP' ? 'Semester Genap' : 'Semester Ganjil';
       state.att.nextMeetingNumber = 1;
       let activeAssign = null;
       if (state.att.scope === 'GURU_MAPEL') {
         if (state.att.assignmentId) {
-          const sRes = await api.request('/attendance/sessions?assignmentId=' + encodeURIComponent(state.att.assignmentId));
+          const sRes = await api.request(
+            '/attendance/sessions?assignmentId=' +
+              encodeURIComponent(state.att.assignmentId) +
+              '&semester=' +
+              encodeURIComponent(attSemester) +
+              '&academicYear=' +
+              encodeURIComponent(attAcademicYear)
+          );
           state.att.sessions = sRes.sessions || [];
           state.att.nextMeetingNumber = sRes.nextMeetingNumber || state.att.sessions.length + 1;
           activeAssign = sRes.assignment || myAssignments.find((a) => String(a.id) === String(state.att.assignmentId)) || null;
@@ -2635,7 +2831,13 @@
               );
             })
             .join('')
-        : '<option value="">Belum ada pertemuan — klik + Pertemuan ke-1</option>';
+        : '<option value="">Belum ada pertemuan (' + esc(attSemLabel) + ') — klik + Pertemuan ke-1</option>';
+
+      const attSemSelectHtml =
+        '<select id="att-semester" class="form-select form-select-sm" style="width:auto;" title="Pilih Semester">' +
+        '  <option value="GANJIL"' + (attSemester === 'GANJIL' ? ' selected' : '') + '>Semester Ganjil</option>' +
+        '  <option value="GENAP"' + (attSemester === 'GENAP' ? ' selected' : '') + '>Semester Genap</option>' +
+        '</select>';
 
       const activeClassObj = state.classes.find((c) => String(c.id) === String(state.att.classId));
       const isOwnHomeroom = Boolean(
@@ -2715,7 +2917,11 @@
             : state.att.scope === 'GURU_MAPEL' && myAssignments.length === 0
               ? 'Belum ada jadwal mata pelajaran yang ditugaskan atas nama Anda. Hubungi Administrator melalui Panel Administrasi → Mapel &amp; Jadwal.'
               : state.att.scope === 'GURU_MAPEL'
-                ? 'Belum ada pertemuan untuk jadwal ini. Pilih tanggal sesuai jadwal (' +
+                ? 'Belum ada pertemuan untuk jadwal ini pada <strong>' +
+                  esc(attSemLabel) +
+                  ' (TA ' +
+                  esc(attAcademicYear) +
+                  ')</strong>. Pilih tanggal sesuai jadwal (' +
                   esc(activeAssign ? activeAssign.day_of_week : '-') +
                   ') lalu klik <strong>+ Pertemuan ke-' +
                   esc(state.att.nextMeetingNumber) +
@@ -2726,6 +2932,7 @@
       const controlsHtml =
         state.att.scope === 'GURU_MAPEL'
           ? '<div class="d-flex flex-wrap align-items-center gap-2">' +
+            '  ' + attSemSelectHtml +
             '  <select id="att-assign" class="form-select form-select-sm" style="width:auto;">' + assignOpts + '</select>' +
             '  <select id="att-session" class="form-select form-select-sm font-mono" style="width:auto;">' + sessOpts + '</select>' +
             (activeAssign
@@ -2737,6 +2944,7 @@
               : '') +
             '</div>'
           : '<div class="d-flex flex-wrap align-items-center gap-2">' +
+            '  ' + attSemSelectHtml +
             '  <select id="att-class" class="form-select form-select-sm" style="width:auto;">' + waliClassOpts + '</select>' +
             '  <input type="date" id="att-date" class="form-control form-control-sm font-mono" style="width:auto;" value="' + esc(state.att.date) + '" />' +
             '  <span class="small text-secondary">' +
@@ -2764,7 +2972,11 @@
             esc(getClientDayName(state.att.date)) +
             ', ' +
             esc(state.att.date) +
-            ').</div>';
+            ' · <strong>' +
+            esc(attSemLabel) +
+            ' TA ' +
+            esc(attAcademicYear) +
+            '</strong>).</div>';
         }
       } else if (activeAssign) {
         const mismatchWarning = !newSessDayCheck.valid
@@ -2789,7 +3001,11 @@
           '</strong>) · Pengampu: ' +
           esc(activeAssign.teacher_name) +
           '</span>' +
-          '<span class="font-mono">Total Pertemuan: ' +
+          '<span class="font-mono">' +
+          esc(attSemLabel) +
+          ' TA ' +
+          esc(attAcademicYear) +
+          ' · Total Pertemuan: ' +
           esc(state.att.sessions.length) +
           ' · Berikutnya: Pertemuan ke-' +
           esc(state.att.nextMeetingNumber) +
@@ -2947,7 +3163,7 @@
           ? '<select id="recap-semester" class="form-select form-select-sm" style="width:auto;"><option value="GANJIL"' + (state.att.recapSemester === 'GANJIL' ? ' selected' : '') + '>Ganjil</option><option value="GENAP"' + (state.att.recapSemester === 'GENAP' ? ' selected' : '') + '>Genap</option></select>'
           : '') +
         (state.att.recapPeriod === 'SEMESTER' || state.att.recapPeriod === 'TAHUNAN'
-          ? '<input type="text" id="recap-year" class="form-control form-control-sm font-mono" style="width:110px;" value="' + esc(state.att.recapYear) + '" />'
+          ? '<select id="recap-year" class="form-select form-select-sm font-mono" style="width:auto;" title="Tahun Ajaran">' + buildAcademicYearOptionsHtml(state.att.recapYear) + '</select>'
           : '') +
         '    </div>' +
         '    <div class="d-flex flex-wrap gap-1">' +
@@ -2972,27 +3188,18 @@
         : '');
 
     container.innerHTML =
-      '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">' +
-      '  <div class="segmented-bar">' +
-      (canInputDailyAtt
-        ? '<button type="button" class="segmented-btn ' + (isDaily ? 'active' : '') + '" data-atab="daily">Input Absensi</button>'
+      (isDaily && scopeButtonsHtml
+        ? '<div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mb-3">' +
+          '  <div class="segmented-bar">' + scopeButtonsHtml + '</div>' +
+          '</div>'
         : '') +
-      '    <button type="button" class="segmented-btn ' + (!isDaily ? 'active' : '') + '" data-atab="recap">Rekap Harian / Bulanan / Semester / Tahunan</button>' +
-      '  </div>' +
-      (isDaily && scopeButtonsHtml ? '<div class="segmented-bar">' + scopeButtonsHtml + '</div>' : '') +
-      '</div>' +
       contentHtml;
+
+    syncAdminSidebarHighlight();
 
     if (isDaily) {
       updateAttendanceSummaryBanner(container);
     }
-
-    container.querySelectorAll('[data-atab]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        state.att.tab = btn.getAttribute('data-atab');
-        renderAttendance(container);
-      });
-    });
 
     container.querySelectorAll('[data-ascope]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -3002,6 +3209,14 @@
     });
 
     if (isDaily) {
+      const semEl = document.getElementById('att-semester');
+      if (semEl) {
+        semEl.addEventListener('change', function (e) {
+          state.att.semester = e.target.value;
+          state.att.sessionId = '';
+          renderAttendance(container);
+        });
+      }
       const clsEl = document.getElementById('att-class');
       if (clsEl) {
         clsEl.addEventListener('change', function (e) {
@@ -3041,11 +3256,20 @@
               body: {
                 assignment_id: Number(state.att.assignmentId),
                 session_date: state.att.date,
+                semester: state.att.semester || state.settings.active_semester || 'GANJIL',
+                academic_year: state.settings.active_academic_year || '2026/2027',
                 topic: document.getElementById('att-topic').value.trim(),
               },
             });
             state.att.sessionId = String(res.session.id);
-            showToast('Pertemuan ke-' + res.session.meeting_number + ' berhasil dibuat secara otomatis.', 'success');
+            showToast(
+              'Pertemuan ke-' +
+                res.session.meeting_number +
+                ' (' +
+                (state.att.semester === 'GENAP' ? 'Semester Genap' : 'Semester Ganjil') +
+                ') berhasil dibuat secara otomatis.',
+              'success'
+            );
             renderAttendance(container);
           } catch (err) {
             showToast(err.message, 'danger');
@@ -3099,6 +3323,8 @@
                 class_id: Number(state.att.classId),
                 session_id: state.att.scope === 'GURU_MAPEL' ? Number(state.att.sessionId) : null,
                 attendance_date: state.att.date,
+                semester: state.att.semester || state.settings.active_semester || 'GANJIL',
+                academic_year: state.settings.active_academic_year || '2026/2027',
                 records: state.att.rows.map((r) => ({
                   student_id: r.student_id,
                   status: r.status,
@@ -3515,10 +3741,10 @@
     let bodyHtml = '';
 
     if (tab === 'input') {
-      let taskHeaders = '';
-      for (let i = 1; i <= 10; i++) taskHeaders += '<th class="text-center">T' + i + '</th>';
-      let uhHeaders = '';
-      for (let i = 1; i <= 4; i++) uhHeaders += '<th class="text-center">UH' + i + '</th>';
+      const subTab = ['TUGAS', 'UH', 'UTS', 'UAS'].includes(state.grades.inputSubTab)
+        ? state.grades.inputSubTab
+        : 'TUGAS';
+      state.grades.inputSubTab = subTab;
 
       let taskBulkOpts = '';
       for (let i = 1; i <= 10; i++) {
@@ -3542,45 +3768,89 @@
                 '</div>'
               : '';
 
+      let subTableHead = '';
+      let subColSpan = 5;
+      if (subTab === 'TUGAS') {
+        let taskHeaders = '';
+        for (let i = 1; i <= 10; i++) taskHeaders += '<th class="text-center">T' + i + '</th>';
+        subTableHead = '<tr><th>NIS</th><th>Nama Siswa</th>' + taskHeaders + '<th class="text-end">Rata Tugas</th></tr>';
+        subColSpan = 13;
+      } else if (subTab === 'UH') {
+        let uhHeaders = '';
+        for (let i = 1; i <= 4; i++) uhHeaders += '<th class="text-center">UH' + i + '</th>';
+        subTableHead = '<tr><th>NIS</th><th>Nama Siswa</th>' + uhHeaders + '<th class="text-end">Rata UH</th></tr>';
+        subColSpan = 7;
+      } else if (subTab === 'UTS') {
+        subTableHead = '<tr><th>NIS</th><th>Nama Siswa</th><th class="text-center">Nilai UTS</th></tr>';
+        subColSpan = 3;
+      } else {
+        subTableHead = '<tr><th>NIS</th><th>Nama Siswa</th><th class="text-center">Nilai UAS</th><th class="text-end">Nilai Akhir</th><th class="text-center">Pred</th></tr>';
+        subColSpan = 5;
+      }
+
       const rowsHtml = state.grades.entries.length
         ? state.grades.entries
             .map(function (e, rowIdx) {
               const metrics = computeClientGradeMetrics(e);
-              let tugasCells = '';
-              for (let i = 1; i <= 10; i++) {
-                const val = e['tugas_' + i] !== null && e['tugas_' + i] !== undefined ? e['tugas_' + i] : '';
-                const ket = e['ket_tugas_' + i] || '';
-                tugasCells +=
-                  '<td>' +
-                  '<input type="number" min="0" max="100" step="0.1" class="form-control form-control-sm grade-input gr-cell" data-idx="' + rowIdx + '" data-field="tugas_' + i + '" value="' + esc(val) + '"' + (canEditGrades ? '' : ' disabled') + ' />' +
-                  (state.grades.showTaskNotes
-                    ? '<input type="text" maxlength="160" class="form-control form-control-sm mt-1 gr-note" style="width:94px;font-size:0.7rem;" placeholder="Ket T' + i + '" data-idx="' + rowIdx + '" data-field="ket_tugas_' + i + '" value="' + esc(ket) + '"' + (canEditGrades ? '' : ' disabled') + ' />'
-                    : '') +
-                  '</td>';
+              if (subTab === 'TUGAS') {
+                let tugasCells = '';
+                for (let i = 1; i <= 10; i++) {
+                  const val = e['tugas_' + i] !== null && e['tugas_' + i] !== undefined ? e['tugas_' + i] : '';
+                  const ket = e['ket_tugas_' + i] || '';
+                  tugasCells +=
+                    '<td>' +
+                    '<input type="number" min="0" max="100" step="0.1" class="form-control form-control-sm grade-input gr-cell" data-idx="' + rowIdx + '" data-field="tugas_' + i + '" value="' + esc(val) + '"' + (canEditGrades ? '' : ' disabled') + ' />' +
+                    (state.grades.showTaskNotes
+                      ? '<input type="text" maxlength="160" class="form-control form-control-sm mt-1 gr-note" style="width:94px;font-size:0.7rem;" placeholder="Ket T' + i + '" data-idx="' + rowIdx + '" data-field="ket_tugas_' + i + '" value="' + esc(ket) + '"' + (canEditGrades ? '' : ' disabled') + ' />'
+                      : '') +
+                    '</td>';
+                }
+                return (
+                  '<tr data-row-idx="' + rowIdx + '">' +
+                  '<td class="font-mono">' + esc(e.nis) + '</td>' +
+                  '<td class="fw-semibold text-nowrap">' + esc(e.full_name) + '</td>' +
+                  tugasCells +
+                  '<td class="text-end font-mono fw-semibold text-success gr-avg-tugas">' + esc(metrics.avg_tugas ?? '-') + '</td>' +
+                  '</tr>'
+                );
               }
-              let uhCells = '';
-              for (let i = 1; i <= 4; i++) {
-                const val = e['uh_' + i] !== null && e['uh_' + i] !== undefined ? e['uh_' + i] : '';
-                uhCells +=
-                  '<td><input type="number" min="0" max="100" step="0.1" class="form-control form-control-sm grade-input gr-cell" data-idx="' + rowIdx + '" data-field="uh_' + i + '" value="' + esc(val) + '"' + (canEditGrades ? '' : ' disabled') + ' /></td>';
+              if (subTab === 'UH') {
+                let uhCells = '';
+                for (let i = 1; i <= 4; i++) {
+                  const val = e['uh_' + i] !== null && e['uh_' + i] !== undefined ? e['uh_' + i] : '';
+                  uhCells +=
+                    '<td><input type="number" min="0" max="100" step="0.1" class="form-control form-control-sm grade-input gr-cell mx-auto" data-idx="' + rowIdx + '" data-field="uh_' + i + '" value="' + esc(val) + '"' + (canEditGrades ? '' : ' disabled') + ' /></td>';
+                }
+                return (
+                  '<tr data-row-idx="' + rowIdx + '">' +
+                  '<td class="font-mono">' + esc(e.nis) + '</td>' +
+                  '<td class="fw-semibold text-nowrap">' + esc(e.full_name) + '</td>' +
+                  uhCells +
+                  '<td class="text-end font-mono fw-semibold text-success gr-avg-uh">' + esc(metrics.avg_uh ?? '-') + '</td>' +
+                  '</tr>'
+                );
+              }
+              if (subTab === 'UTS') {
+                return (
+                  '<tr data-row-idx="' + rowIdx + '">' +
+                  '<td class="font-mono">' + esc(e.nis) + '</td>' +
+                  '<td class="fw-semibold text-nowrap">' + esc(e.full_name) + '</td>' +
+                  '<td class="text-center"><input type="number" min="0" max="100" step="0.1" class="form-control form-control-sm grade-input grade-input-wide gr-cell mx-auto" data-idx="' + rowIdx + '" data-field="uts" value="' + esc(e.uts ?? '') + '"' + (canEditGrades ? '' : ' disabled') + ' /></td>' +
+                  '</tr>'
+                );
               }
               return (
                 '<tr data-row-idx="' + rowIdx + '">' +
                 '<td class="font-mono">' + esc(e.nis) + '</td>' +
                 '<td class="fw-semibold text-nowrap">' + esc(e.full_name) + '</td>' +
-                tugasCells +
-                uhCells +
-                '<td><input type="number" min="0" max="100" step="0.1" class="form-control form-control-sm grade-input gr-cell" data-idx="' + rowIdx + '" data-field="uts" value="' + esc(e.uts ?? '') + '"' + (canEditGrades ? '' : ' disabled') + ' /></td>' +
-                '<td><input type="number" min="0" max="100" step="0.1" class="form-control form-control-sm grade-input gr-cell" data-idx="' + rowIdx + '" data-field="uas" value="' + esc(e.uas ?? '') + '"' + (canEditGrades ? '' : ' disabled') + ' /></td>' +
-                '<td class="text-end font-mono text-secondary gr-avg-tugas">' + esc(metrics.avg_tugas ?? '-') + '</td>' +
-                '<td class="text-end font-mono text-secondary gr-avg-uh">' + esc(metrics.avg_uh ?? '-') + '</td>' +
+                '<td class="text-center"><input type="number" min="0" max="100" step="0.1" class="form-control form-control-sm grade-input grade-input-wide gr-cell mx-auto" data-idx="' + rowIdx + '" data-field="uas" value="' + esc(e.uas ?? '') + '"' + (canEditGrades ? '' : ' disabled') + ' /></td>' +
                 '<td class="text-end font-mono fw-bold text-success gr-final-cell">' + esc(metrics.nilai_akhir ?? '-') + '</td>' +
                 '<td class="text-center gr-pred-cell"><span class="status-mark ' + predikatBadgeClass(metrics.predikat) + '">' + esc(metrics.predikat) + '</span></td>' +
                 '</tr>'
               );
             })
             .join('')
-        : '<tr><td colspan="22" class="text-center py-4 text-secondary small">' +
+        : '<tr><td colspan="' + subColSpan + '" class="text-center py-4 text-secondary small">' +
           (myAssignments.length === 0
             ? 'Belum ada jadwal mata pelajaran yang Anda ampu.'
             : 'Belum ada siswa pada kelas ini.') +
@@ -3599,35 +3869,76 @@
       };
 
       const weightEditorBar = canEditWeights
-        ? '<div class="px-3 py-2 border-bottom bg-white d-flex flex-wrap align-items-center justify-content-between gap-2">' +
-          '  <div class="d-flex flex-wrap align-items-center gap-2">' +
+        ? '<div class="px-3 py-3 border-bottom bg-white grade-weight-panel">' +
+          '  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">' +
           '    <span class="small fw-semibold text-secondary">Pembobotan Nilai (' +
           (activeWeights.is_custom
             ? '<span class="text-primary">Kustom Mapel</span>'
             : '<span>Default Admin</span>') +
-          '):</span>' +
-          '    <div class="input-group input-group-sm" style="width:118px;"><span class="input-group-text">Tugas</span><input type="number" id="gr-wt" min="0" max="100" step="1" class="form-control font-mono gr-weight-inp" value="' + esc(wTugas) + '" /><span class="input-group-text">%</span></div>' +
-          '    <div class="input-group input-group-sm" style="width:105px;"><span class="input-group-text">UH</span><input type="number" id="gr-wu" min="0" max="100" step="1" class="form-control font-mono gr-weight-inp" value="' + esc(wUh) + '" /><span class="input-group-text">%</span></div>' +
-          '    <div class="input-group input-group-sm" style="width:112px;"><span class="input-group-text">UTS</span><input type="number" id="gr-wts" min="0" max="100" step="1" class="form-control font-mono gr-weight-inp" value="' + esc(wUts) + '" /><span class="input-group-text">%</span></div>' +
-          '    <div class="input-group input-group-sm" style="width:112px;"><span class="input-group-text">UAS</span><input type="number" id="gr-was" min="0" max="100" step="1" class="form-control font-mono gr-weight-inp" value="' + esc(wUas) + '" /><span class="input-group-text">%</span></div>' +
+          ')</span>' +
           '    <span id="gr-w-total" class="small font-mono fw-bold ' + (Math.abs(wTotal - 100) < 0.01 ? 'text-success' : 'text-danger') + '">Total: ' + esc(wTotal) + '%</span>' +
           '  </div>' +
-          '  <div class="d-flex flex-wrap align-items-center gap-1">' +
-          '    <span class="small text-secondary me-1">Default Admin: ' + esc(wDef.weight_tugas) + '/' + esc(wDef.weight_uh) + '/' + esc(wDef.weight_uts) + '/' + esc(wDef.weight_uas) + '%</span>' +
-          '    <button type="button" id="btn-gr-save-weights" class="btn btn-sm btn-outline-success">Simpan Bobot</button>' +
+          '  <div class="row g-2 mb-2">' +
+          '    <div class="col-6">' +
+          '      <div class="input-group input-group-sm">' +
+          '        <span class="input-group-text grade-weight-label">Tugas</span>' +
+          '        <input type="number" id="gr-wt" min="0" max="100" step="1" class="form-control font-mono text-end gr-weight-inp" value="' + esc(wTugas) + '" />' +
+          '        <span class="input-group-text">%</span>' +
+          '      </div>' +
+          '    </div>' +
+          '    <div class="col-6">' +
+          '      <div class="input-group input-group-sm">' +
+          '        <span class="input-group-text grade-weight-label">UH</span>' +
+          '        <input type="number" id="gr-wu" min="0" max="100" step="1" class="form-control font-mono text-end gr-weight-inp" value="' + esc(wUh) + '" />' +
+          '        <span class="input-group-text">%</span>' +
+          '      </div>' +
+          '    </div>' +
+          '    <div class="col-6">' +
+          '      <div class="input-group input-group-sm">' +
+          '        <span class="input-group-text grade-weight-label">UTS</span>' +
+          '        <input type="number" id="gr-wts" min="0" max="100" step="1" class="form-control font-mono text-end gr-weight-inp" value="' + esc(wUts) + '" />' +
+          '        <span class="input-group-text">%</span>' +
+          '      </div>' +
+          '    </div>' +
+          '    <div class="col-6">' +
+          '      <div class="input-group input-group-sm">' +
+          '        <span class="input-group-text grade-weight-label">UAS</span>' +
+          '        <input type="number" id="gr-was" min="0" max="100" step="1" class="form-control font-mono text-end gr-weight-inp" value="' + esc(wUas) + '" />' +
+          '        <span class="input-group-text">%</span>' +
+          '      </div>' +
+          '    </div>' +
+          '  </div>' +
+          '  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">' +
+          '    <span class="small text-secondary">Default Admin: <span class="font-mono">' + esc(wDef.weight_tugas) + '/' + esc(wDef.weight_uh) + '/' + esc(wDef.weight_uts) + '/' + esc(wDef.weight_uas) + '%</span></span>' +
+          '    <div class="d-flex flex-wrap align-items-center gap-1">' +
+          '      <button type="button" id="btn-gr-save-weights" class="btn btn-sm btn-outline-success">Simpan Bobot</button>' +
           (activeWeights.is_custom
             ? '<button type="button" id="btn-gr-reset-weights" class="btn btn-sm btn-light border">Reset Default</button>'
             : '') +
+          '    </div>' +
           '  </div>' +
           '</div>'
         : '';
+
+      const gradeSubTabBar =
+        '<div class="px-3 py-2 border-bottom bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+        '  <div class="segmented-bar grade-subtab-bar" role="tablist" aria-label="Komponen Entry Nilai">' +
+        '    <button type="button" class="segmented-btn ' + (subTab === 'TUGAS' ? 'active' : '') + '" data-grsub="TUGAS">Tugas (T1–T10)</button>' +
+        '    <button type="button" class="segmented-btn ' + (subTab === 'UH' ? 'active' : '') + '" data-grsub="UH">UH (UH1–UH4)</button>' +
+        '    <button type="button" class="segmented-btn ' + (subTab === 'UTS' ? 'active' : '') + '" data-grsub="UTS">UTS</button>' +
+        '    <button type="button" class="segmented-btn ' + (subTab === 'UAS' ? 'active' : '') + '" data-grsub="UAS">UAS</button>' +
+        '  </div>' +
+        '  <div class="small text-secondary">Gabungan Tugas, UH, UTS &amp; UAS dapat dilihat di menu <strong>Rekap Nilai Mapel</strong>.</div>' +
+        '</div>';
 
       bodyHtml =
         '<div class="surface-card overflow-hidden">' +
         '  <div class="px-3 py-2 bg-light border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">' +
         '    <div class="small text-secondary">Bobot Aktif: Tugas <strong>' + esc(wTugas) + '%</strong> · UH <strong>' + esc(wUh) + '%</strong> · UTS <strong>' + esc(wUts) + '%</strong> · UAS <strong>' + esc(wUas) + '%</strong>' + (activeWeights.is_custom ? ' <span class="status-mark mark-info ms-1">Kustom Guru Mapel</span>' : ' <span class="text-secondary">(Default Admin)</span>') + '</div>' +
         '    <div class="d-flex flex-wrap gap-2">' +
-        '      <button type="button" id="btn-toggle-task-notes" class="btn btn-sm btn-light border">' + (state.grades.showTaskNotes ? 'Sembunyikan Ket. Tugas' : 'Tampilkan Kolom Ket. Tugas') + '</button>' +
+        (subTab === 'TUGAS'
+          ? '<button type="button" id="btn-toggle-task-notes" class="btn btn-sm btn-light border">' + (state.grades.showTaskNotes ? 'Sembunyikan Ket. Tugas' : 'Tampilkan Kolom Ket. Tugas') + '</button>'
+          : '') +
         (canEditGrades
           ? '<button type="button" class="btn btn-sm btn-emerald" id="btn-gr-save"><i class="bi bi-check2-circle me-1"></i>Simpan Semua Nilai</button>'
           : '<span class="small text-secondary align-self-center">Entry Terkunci</span>') +
@@ -3635,7 +3946,8 @@
         '  </div>' +
         weightEditorBar +
         gradeScheduleBanner +
-        (canEditGrades
+        gradeSubTabBar +
+        (canEditGrades && subTab === 'TUGAS'
           ? '<div class="px-3 py-2 border-bottom bg-white d-flex flex-wrap align-items-center gap-2">' +
             '  <span class="small fw-semibold text-secondary">Isi Keterangan Tugas Massal:</span>' +
             '  <select id="gr-bulk-note-idx" class="form-select form-select-sm" style="width:auto;">' + taskBulkOpts + '</select>' +
@@ -3643,7 +3955,7 @@
             '  <button type="button" id="btn-apply-bulk-note" class="btn btn-sm btn-outline-success">Terapkan ke Semua Siswa</button>' +
             '</div>'
           : '') +
-        '  <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>NIS</th><th>Nama Siswa</th>' + taskHeaders + uhHeaders + '<th class="text-center">UTS</th><th class="text-center">UAS</th><th class="text-end">Rata T</th><th class="text-end">Rata UH</th><th class="text-end">Akhir</th><th class="text-center">Pred</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
+        '  <div class="table-responsive"><table class="table table-sigap"><thead>' + subTableHead + '</thead><tbody>' + rowsHtml + '</tbody></table></div>' +
         '</div>';
     } else if (tab === 'recap') {
       const sum = state.grades.summary || {
@@ -3770,16 +4082,17 @@
         '</div>';
     }
 
+    const adminGradesTabBar = isAdmin
+      ? '<div class="mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+        '  <div class="segmented-bar">' +
+        '    <button type="button" class="segmented-btn ' + (tab === 'recap' ? 'active' : '') + '" data-grtab="recap">Rekap Nilai Mapel</button>' +
+        '    <button type="button" class="segmented-btn ' + (tab === 'class_recap' ? 'active' : '') + '" data-grtab="class_recap">Rekap Lintas Mapel Kelas</button>' +
+        '  </div>' +
+        '</div>'
+      : '';
+
     container.innerHTML =
-      '<div class="mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">' +
-      '  <div class="segmented-bar">' +
-      (isGuruMapel
-        ? '<button type="button" class="segmented-btn ' + (tab === 'input' ? 'active' : '') + '" data-grtab="input">Input Nilai (10 Tugas, 4 UH, UTS, UAS)</button>'
-        : '') +
-      '    <button type="button" class="segmented-btn ' + (tab === 'recap' ? 'active' : '') + '" data-grtab="recap">Rekap Nilai Mapel</button>' +
-      '    <button type="button" class="segmented-btn ' + (tab === 'class_recap' ? 'active' : '') + '" data-grtab="class_recap">Rekap Lintas Mapel Kelas</button>' +
-      '  </div>' +
-      '</div>' +
+      adminGradesTabBar +
       '<div class="surface-card p-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">' +
       '  <div class="d-flex flex-wrap align-items-center gap-2">' +
       (tab !== 'class_recap'
@@ -3787,7 +4100,7 @@
         : '') +
       '    <select id="gr-cls" class="form-select form-select-sm" style="width:auto;">' + clsOpts + '</select>' +
       '    <select id="gr-sem" class="form-select form-select-sm" style="width:auto;"><option value="GANJIL"' + (state.grades.semester === 'GANJIL' ? ' selected' : '') + '>Semester Ganjil</option><option value="GENAP"' + (state.grades.semester === 'GENAP' ? ' selected' : '') + '>Semester Genap</option></select>' +
-      '    <input type="text" id="gr-year" class="form-control form-control-sm" style="width:110px;" value="' + esc(state.grades.academicYear) + '" placeholder="2026/2027" title="Tahun Ajaran" />' +
+      '    <select id="gr-year" class="form-select form-select-sm font-mono" style="width:auto;" title="Tahun Ajaran">' + buildAcademicYearOptionsHtml(state.grades.academicYear) + '</select>' +
       '  </div>' +
       '  <div class="d-flex flex-wrap gap-1">' +
       '    <button type="button" class="btn btn-sm btn-light border btn-gr-exp" data-fmt="docx" data-mode="' + exportMode + '">Word (.docx)</button>' +
@@ -3798,10 +4111,19 @@
       '</div>' +
       bodyHtml;
 
+    syncAdminSidebarHighlight();
+
     container.querySelectorAll('[data-grtab]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.grades.tab = btn.getAttribute('data-grtab');
         renderGrades(container);
+      });
+    });
+
+    container.querySelectorAll('[data-grsub]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.grades.inputSubTab = btn.getAttribute('data-grsub') || 'TUGAS';
+        renderGrades(container, { skipFetch: true });
       });
     });
 
@@ -3829,7 +4151,7 @@
     if (toggleNotesBtn) {
       toggleNotesBtn.addEventListener('click', function () {
         state.grades.showTaskNotes = !state.grades.showTaskNotes;
-        renderGrades(container);
+        renderGrades(container, { skipFetch: true });
       });
     }
 
@@ -3851,7 +4173,7 @@
         });
         state.grades.showTaskNotes = true;
         showToast('Keterangan Tugas ' + idx + ' diterapkan ke seluruh siswa. Klik Simpan Semua Nilai untuk menyimpan.', 'success');
-        renderGrades(container);
+        renderGrades(container, { skipFetch: true });
       });
     }
 
@@ -4240,10 +4562,21 @@
     const isAdmin = hasRole('ADMIN');
     const tab = state.coaching.tab;
     const searchQ = (state.coaching.searchText || '').trim().toLowerCase();
+    if (!isAdmin && !state.coaching.semester) {
+      state.coaching.semester = state.settings.active_semester || 'GANJIL';
+    }
+    const activeCoachingSem = state.coaching.semester || '';
+    const coachingSemSelectHtml =
+      '<select id="cc-semester" class="form-select form-select-sm" style="width:auto;" title="Pilih Semester">' +
+      (isAdmin ? '  <option value=""' + (!activeCoachingSem ? ' selected' : '') + '>Semua Semester</option>' : '') +
+      '  <option value="GANJIL"' + (activeCoachingSem === 'GANJIL' ? ' selected' : '') + '>Semester Ganjil</option>' +
+      '  <option value="GENAP"' + (activeCoachingSem === 'GENAP' ? ' selected' : '') + '>Semester Genap</option>' +
+      '</select>';
     let bodyHtml = '';
 
     if (tab === 'cases') {
       const qs = [];
+      if (activeCoachingSem) qs.push('semester=' + encodeURIComponent(activeCoachingSem));
       if (state.coaching.stageFilter) qs.push('stage=' + encodeURIComponent(state.coaching.stageFilter));
       if (state.coaching.severityFilter) qs.push('severity=' + encodeURIComponent(state.coaching.severityFilter));
       const res = await api.request('/coaching/cases' + (qs.length ? '?' + qs.join('&') : ''));
@@ -4428,6 +4761,7 @@
         kpiStrip +
         '<div class="surface-card p-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">' +
         '  <div class="d-flex flex-wrap align-items-center gap-2">' +
+        '    ' + coachingSemSelectHtml +
         '    <input type="text" id="cc-search" class="form-control form-control-sm" style="width:200px;" placeholder="Cari siswa / NIS / kasus..." value="' + esc(state.coaching.searchText) + '" />' +
         '    <select id="cc-stage" class="form-select form-select-sm" style="width:auto;">' +
         '      <option value="">Semua Tahap</option>' +
@@ -4456,8 +4790,10 @@
         '</div>' +
         cards;
     } else if (tab === 'positives') {
-      const qs = state.coaching.aspectFilter ? '?aspect=' + encodeURIComponent(state.coaching.aspectFilter) : '';
-      const res = await api.request('/coaching/positives' + qs);
+      const pQs = [];
+      if (activeCoachingSem) pQs.push('semester=' + encodeURIComponent(activeCoachingSem));
+      if (state.coaching.aspectFilter) pQs.push('aspect=' + encodeURIComponent(state.coaching.aspectFilter));
+      const res = await api.request('/coaching/positives' + (pQs.length ? '?' + pQs.join('&') : ''));
       const allPos = res.positives || [];
       state.coaching.positives = allPos;
       const filteredPos = searchQ
@@ -4496,6 +4832,7 @@
         '<div class="surface-card overflow-hidden">' +
         '  <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">' +
         '    <div class="d-flex flex-wrap align-items-center gap-2">' +
+        '      ' + coachingSemSelectHtml +
         '      <input type="text" id="cc-search" class="form-control form-control-sm" style="width:200px;" placeholder="Cari siswa / kriteria..." value="' + esc(state.coaching.searchText) + '" />' +
         '      <select id="pos-aspect-filter" class="form-select form-select-sm" style="width:auto;">' +
         '        <option value="">Semua Aspek</option>' +
@@ -4518,8 +4855,10 @@
         '  <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Tanggal</th><th>Siswa</th><th>Aspek</th><th>Kriteria Manual</th><th>Pencatat</th></tr></thead><tbody>' + pRows + '</tbody></table></div>' +
         '</div>';
     } else {
-      const qs = state.coaching.levelFilter ? '?level=' + encodeURIComponent(state.coaching.levelFilter) : '';
-      const res = await api.request('/coaching/achievements' + qs);
+      const aQs = [];
+      if (activeCoachingSem) aQs.push('semester=' + encodeURIComponent(activeCoachingSem));
+      if (state.coaching.levelFilter) aQs.push('level=' + encodeURIComponent(state.coaching.levelFilter));
+      const res = await api.request('/coaching/achievements' + (aQs.length ? '?' + aQs.join('&') : ''));
       const allAch = res.achievements || [];
       state.coaching.achievements = allAch;
       const filteredAch = searchQ
@@ -4562,6 +4901,7 @@
         '<div class="surface-card overflow-hidden">' +
         '  <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">' +
         '    <div class="d-flex flex-wrap align-items-center gap-2">' +
+        '      ' + coachingSemSelectHtml +
         '      <input type="text" id="cc-search" class="form-control form-control-sm" style="width:200px;" placeholder="Cari siswa / kejuaraan..." value="' + esc(state.coaching.searchText) + '" />' +
         '      <select id="ach-level-filter" class="form-select form-select-sm" style="width:auto;">' +
         '        <option value="">Semua Tingkat</option>' +
@@ -4587,15 +4927,31 @@
         '</div>';
     }
 
-    container.innerHTML =
-      '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">' +
-      '  <div class="segmented-bar">' +
-      '    <button type="button" class="segmented-btn ' + (tab === 'cases' ? 'active' : '') + '" data-ctab="cases">Pelanggaran &amp; Eskalasi 4 Tahap</button>' +
-      '    <button type="button" class="segmented-btn ' + (tab === 'positives' ? 'active' : '') + '" data-ctab="positives">Catatan Positif</button>' +
-      '    <button type="button" class="segmented-btn ' + (tab === 'achievements' ? 'active' : '') + '" data-ctab="achievements">Prestasi (Wali Kelas)</button>' +
-      '  </div>' +
-      '</div>' +
-      bodyHtml;
+    const scopeInfo = getCoachingScopeInfo();
+    const coachingScopeBanner = !isAdmin
+      ? '<div class="surface-muted px-3 py-2 mb-3 small d-flex flex-wrap align-items-center justify-content-between gap-2">' +
+        '  <div><i class="bi bi-shield-check text-success me-1"></i><strong>Cakupan Data Pembinaan:</strong> ' +
+        esc(scopeInfo.label) +
+        '</div>' +
+        (!scopeInfo.all && scopeInfo.classIds && scopeInfo.classIds.size === 0
+          ? '<span class="text-warning-emphasis fw-medium">Hubungi Administrator untuk penetapan kelas/jenjang penugasan Anda.</span>'
+          : '') +
+        '</div>'
+      : '';
+
+    const adminCoachingTabBar = isAdmin
+      ? '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">' +
+        '  <div class="segmented-bar">' +
+        '    <button type="button" class="segmented-btn ' + (tab === 'cases' ? 'active' : '') + '" data-ctab="cases">Pelanggaran &amp; Eskalasi 4 Tahap</button>' +
+        '    <button type="button" class="segmented-btn ' + (tab === 'positives' ? 'active' : '') + '" data-ctab="positives">Catatan Positif</button>' +
+        '    <button type="button" class="segmented-btn ' + (tab === 'achievements' ? 'active' : '') + '" data-ctab="achievements">Prestasi (Wali Kelas)</button>' +
+        '  </div>' +
+        '</div>'
+      : '';
+
+    container.innerHTML = adminCoachingTabBar + coachingScopeBanner + bodyHtml;
+
+    syncAdminSidebarHighlight();
 
     container.querySelectorAll('[data-ctab]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -4604,6 +4960,14 @@
         renderCoaching(container);
       });
     });
+
+    const ccSemSelect = document.getElementById('cc-semester');
+    if (ccSemSelect) {
+      ccSemSelect.addEventListener('change', function (e) {
+        state.coaching.semester = e.target.value;
+        renderCoaching(container);
+      });
+    }
 
     const searchInput = document.getElementById('cc-search');
     if (searchInput) {
@@ -4617,6 +4981,7 @@
       btn.addEventListener('click', function () {
         const fmt = btn.getAttribute('data-fmt');
         const qs = ['tab=' + encodeURIComponent(tab)];
+        if (activeCoachingSem) qs.push('semester=' + encodeURIComponent(activeCoachingSem));
         if (tab === 'cases') {
           if (state.coaching.stageFilter) qs.push('stage=' + encodeURIComponent(state.coaching.stageFilter));
           if (state.coaching.severityFilter) qs.push('severity=' + encodeURIComponent(state.coaching.severityFilter));
@@ -4759,7 +5124,12 @@
     if (!state.journal.month) state.journal.month = state.journal.date.slice(0, 7);
     if (isAdmin) {
       state.journal.tab = 'recap';
+    } else if (!state.journal.semester) {
+      state.journal.semester = state.settings.active_semester || 'GANJIL';
     }
+    const activeJournalSem = state.journal.semester || '';
+    const journalSemLabel =
+      activeJournalSem === 'GENAP' ? 'Semester Genap' : activeJournalSem === 'GANJIL' ? 'Semester Ganjil' : 'Semua Semester';
 
     const tab = isAdmin ? 'recap' : state.journal.tab || 'daily';
     const categoryOptions = getJournalCategoryOptions();
@@ -4773,17 +5143,17 @@
         '  </div>' +
         '  <button type="button" class="btn btn-sm btn-outline-success" id="btn-jrn-manage-cats"><i class="bi bi-list-check me-1"></i>Kelola Jenis Kegiatan Jurnal</button>' +
         '</div>'
-      : '<div class="segmented-bar mb-3">' +
-        '  <button type="button" class="segmented-btn ' + (tab === 'daily' ? 'active' : '') + '" data-jtab="daily"><i class="bi bi-pencil-square me-1"></i>Input Jurnal Harian (Senin–Jumat)</button>' +
-        '  <button type="button" class="segmented-btn ' + (tab === 'recap' ? 'active' : '') + '" data-jtab="recap"><i class="bi bi-file-earmark-bar-graph me-1"></i>Rekap Bulanan &amp; Cetak Laporan</button>' +
-        '</div>';
+      : '';
+
+    syncAdminSidebarHighlight();
 
     if (tab === 'daily') {
       const targetDate = state.journal.date;
       const targetMonth = targetDate.slice(0, 7);
+      const dailySem = activeJournalSem || state.settings.active_semester || 'GANJIL';
       const [dayRes, monthRes] = await Promise.all([
         api.request('/journals/day?date=' + encodeURIComponent(targetDate)),
-        api.request('/journals?month=' + encodeURIComponent(targetMonth)),
+        api.request('/journals?month=' + encodeURIComponent(targetMonth) + '&semester=' + encodeURIComponent(dailySem)),
       ]);
 
       state.journal.isWorkday = Boolean(dayRes.isWorkday);
@@ -4922,6 +5292,10 @@
         '<div class="surface-card p-3 mb-3">' +
         '  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">' +
         '    <div class="d-flex flex-wrap align-items-center gap-2">' +
+        '      <select id="jrn-semester" class="form-select form-select-sm" style="width:auto;" title="Pilih Semester">' +
+        '        <option value="GANJIL"' + (dailySem === 'GANJIL' ? ' selected' : '') + '>Semester Ganjil</option>' +
+        '        <option value="GENAP"' + (dailySem === 'GENAP' ? ' selected' : '') + '>Semester Genap</option>' +
+        '      </select>' +
         '      <label for="jrn-date" class="small fw-semibold mb-0">Tanggal Kerja (Senin–Jumat):</label>' +
         '      <input type="date" id="jrn-date" class="form-control form-control-sm font-mono" style="width:auto;" value="' +
         esc(targetDate) +
@@ -5027,6 +5401,14 @@
         '  </div>' +
         '</div>';
 
+      const jrnSemEl = document.getElementById('jrn-semester');
+      if (jrnSemEl) {
+        jrnSemEl.addEventListener('change', function () {
+          state.journal.semester = this.value;
+          renderJournal(container);
+        });
+      }
+
       document.getElementById('jrn-date').addEventListener('change', function () {
         if (this.value) {
           state.journal.date = this.value;
@@ -5109,6 +5491,7 @@
             method: 'PUT',
             body: {
               journal_date: state.journal.date,
+              semester: state.journal.semester || state.settings.active_semester || 'GANJIL',
               summary_note: document.getElementById('jrn-summary-note').value.trim(),
               slots: slotsPayload,
             },
@@ -5148,6 +5531,7 @@
       const reqUrl =
         '/journals?month=' +
         encodeURIComponent(month) +
+        (activeJournalSem ? '&semester=' + encodeURIComponent(activeJournalSem) : '') +
         (isAdmin ? '&userId=' + encodeURIComponent(selectedUid) : '');
       const data = await api.request(reqUrl);
       state.journal.recapData = data;
@@ -5277,12 +5661,18 @@
         '  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">' +
         '    <div class="d-flex flex-wrap align-items-center gap-2">' +
         adminUserSelectHtml +
+        '      <select id="jrn-recap-semester" class="form-select form-select-sm" style="width:auto;" title="Pilih Semester">' +
+        (isAdmin ? '        <option value=""' + (!activeJournalSem ? ' selected' : '') + '>Semua Semester</option>' : '') +
+        '        <option value="GANJIL"' + (activeJournalSem === 'GANJIL' ? ' selected' : '') + '>Semester Ganjil</option>' +
+        '        <option value="GENAP"' + (activeJournalSem === 'GENAP' ? ' selected' : '') + '>Semester Genap</option>' +
+        '      </select>' +
         '      <label for="jrn-recap-month" class="small fw-semibold mb-0">Periode Bulan:</label>' +
         '      <input type="month" id="jrn-recap-month" class="form-control form-control-sm font-mono" style="width:auto;" value="' +
         esc(month) +
         '" />' +
         '      <span class="small text-secondary ms-1">' +
         esc(data.monthLabel || month) +
+        (activeJournalSem ? ' · ' + esc(journalSemLabel) : '') +
         '</span>' +
         '    </div>' +
         '    <div class="d-flex flex-wrap gap-2">' +
@@ -5371,6 +5761,14 @@
         });
       }
 
+      const recapSemEl = document.getElementById('jrn-recap-semester');
+      if (recapSemEl) {
+        recapSemEl.addEventListener('change', function () {
+          state.journal.semester = this.value;
+          renderJournal(container);
+        });
+      }
+
       document.getElementById('jrn-recap-month').addEventListener('change', function () {
         if (this.value) {
           state.journal.month = this.value;
@@ -5408,6 +5806,7 @@
           const expQs =
             'month=' +
             encodeURIComponent(month) +
+            (activeJournalSem ? '&semester=' + encodeURIComponent(activeJournalSem) : '') +
             (isAdmin ? '&userId=' + encodeURIComponent(selectedUid) : '');
           downloadWithAuth('/journals/export/' + fmt + '?' + expQs, 'jurnal-harian-' + month + '.' + fmt);
         });
@@ -5445,11 +5844,12 @@
           .join('');
 
         const metaSubject = data.targetUser || (!isAdmin ? state.user : null);
+        const periodeText = (data.monthLabel || month) + (activeJournalSem ? ' (' + journalSemLabel + ')' : '');
         const metaHtml = metaSubject
           ? '<table class="table table-borderless table-sm mb-2" style="font-size:11.5px;">' +
             '  <tbody>' +
             '    <tr><td style="width:140px;">Nama GTK</td><td style="width:12px;">:</td><td><strong>' + esc(metaSubject.full_name || '-') + '</strong></td>' +
-            '        <td style="width:120px;">Periode Bulan</td><td style="width:12px;">:</td><td><strong>' + esc(data.monthLabel || month) + '</strong></td></tr>' +
+            '        <td style="width:120px;">Periode</td><td style="width:12px;">:</td><td><strong>' + esc(periodeText) + '</strong></td></tr>' +
             '    <tr><td>NIP</td><td>:</td><td class="font-mono">' + esc(metaSubject.nip || '-') + '</td>' +
             '        <td>Peran / Jabatan</td><td>:</td><td>' + esc(formatRoles(metaSubject.roles || [])) + '</td></tr>' +
             '  </tbody>' +
@@ -5457,7 +5857,7 @@
           : '<table class="table table-borderless table-sm mb-2" style="font-size:11.5px;">' +
             '  <tbody>' +
             '    <tr><td style="width:140px;">Cakupan</td><td style="width:12px;">:</td><td><strong>Seluruh Guru &amp; Kepala Madrasah</strong></td>' +
-            '        <td style="width:120px;">Periode Bulan</td><td style="width:12px;">:</td><td><strong>' + esc(data.monthLabel || month) + '</strong></td></tr>' +
+            '        <td style="width:120px;">Periode</td><td style="width:12px;">:</td><td><strong>' + esc(periodeText) + '</strong></td></tr>' +
             '  </tbody>' +
             '</table>';
 
@@ -5863,6 +6263,8 @@
               (c) =>
                 '<div class="col-4"><div class="form-check"><input class="form-check-input nu-class-cb" type="checkbox" value="' +
                 c.id +
+                '" data-grade="' +
+                esc(c.grade_level || '') +
                 '" id="nu-c-' +
                 c.id +
                 '"><label class="form-check-label" for="nu-c-' +
@@ -5919,7 +6321,16 @@
         '      <div class="mb-2"><input type="password" id="nu-pass" class="form-control form-control-sm" placeholder="Kata Sandi (Min. 8 karakter)" required minlength="8"/></div>' +
         '      <div class="small fw-semibold mb-1">Pilih Peran GTK (Bisa Lebih dari Satu)</div><div class="row g-1 small mb-2">' + roleCheckboxes + '</div>' +
         '      <div id="nu-classes-wrap" class="border rounded p-2 bg-light mb-2 d-none">' +
-        '        <div class="small fw-semibold mb-1">Pilihan Kelas Tersedia (Guru Mapel &amp; Guru BK)</div>' +
+        '        <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">' +
+        '          <div class="small fw-semibold">Kelas / Jenjang Tugas (Guru Mapel &amp; Guru BK)</div>' +
+        '          <div class="d-flex flex-wrap gap-1">' +
+        '            <button type="button" class="btn btn-sm btn-light border py-0 px-2 btn-nu-cls-grade" data-grade="X">Jenjang X</button>' +
+        '            <button type="button" class="btn btn-sm btn-light border py-0 px-2 btn-nu-cls-grade" data-grade="XI">Jenjang XI</button>' +
+        '            <button type="button" class="btn btn-sm btn-light border py-0 px-2 btn-nu-cls-grade" data-grade="XII">Jenjang XII</button>' +
+        '            <button type="button" class="btn btn-sm btn-light border py-0 px-2" id="btn-nu-cls-all">Semua</button>' +
+        '            <button type="button" class="btn btn-sm btn-light border py-0 px-2" id="btn-nu-cls-none">Kosongkan</button>' +
+        '          </div>' +
+        '        </div>' +
         '        <div class="row g-1 small">' + nuClassCheckboxes + '</div>' +
         '      </div>' +
         '      <div id="nu-subjects-wrap" class="border rounded p-2 bg-light mb-3 d-none">' +
@@ -6024,7 +6435,7 @@
         '    </div>' +
         '    <div class="mb-2"><label class="form-label small fw-semibold mb-1">Program Kurikulum Merdeka</label><select id="nc-prog-preset" class="form-select form-select-sm mb-2">' + presetOpts + '</select><input type="text" id="nc-prog" class="form-control form-control-sm" value="Fase E · Umum (Kurikulum Merdeka)" required/></div>' +
         '    <div class="row g-2 mb-3">' +
-        '      <div class="col-5"><label class="form-label small fw-semibold mb-1">Tahun Ajaran</label><input type="text" id="nc-year" class="form-control form-control-sm font-mono" value="' + esc(state.settings.active_academic_year || '2026/2027') + '" required/></div>' +
+        '      <div class="col-5"><label class="form-label small fw-semibold mb-1">Tahun Ajaran</label><select id="nc-year" class="form-select form-select-sm font-mono" required>' + buildAcademicYearOptionsHtml(state.settings.active_academic_year) + '</select></div>' +
         '      <div class="col-7"><label class="form-label small fw-semibold mb-1">Wali Kelas</label><select id="nc-wali" class="form-select form-select-sm">' + waliOpts(null) + '</select></div>' +
         '    </div>' +
         '    <button type="submit" class="btn btn-sm btn-emerald w-100">Simpan Rombel Baru</button></form></div></div>' +
@@ -6806,6 +7217,33 @@
         });
       });
 
+      container.querySelectorAll('.btn-nu-cls-grade').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const gr = btn.getAttribute('data-grade');
+          const cbs = Array.from(container.querySelectorAll('.nu-class-cb[data-grade="' + gr + '"]'));
+          const allChecked = cbs.length > 0 && cbs.every((cb) => cb.checked);
+          cbs.forEach((cb) => {
+            cb.checked = !allChecked;
+          });
+        });
+      });
+      const btnNuClsAll = document.getElementById('btn-nu-cls-all');
+      if (btnNuClsAll) {
+        btnNuClsAll.addEventListener('click', function () {
+          container.querySelectorAll('.nu-class-cb').forEach(function (cb) {
+            cb.checked = true;
+          });
+        });
+      }
+      const btnNuClsNone = document.getElementById('btn-nu-cls-none');
+      if (btnNuClsNone) {
+        btnNuClsNone.addEventListener('click', function () {
+          container.querySelectorAll('.nu-class-cb').forEach(function (cb) {
+            cb.checked = false;
+          });
+        });
+      }
+
       const btnNuSubjAll = document.getElementById('btn-nu-subj-all');
       if (btnNuSubjAll) {
         btnNuSubjAll.addEventListener('click', function () {
@@ -7433,6 +7871,8 @@
       ? '<img src="' + esc(s.logo_madrasah_url) + '" alt="Logo Madrasah" style="width:72px;height:72px;object-fit:contain;" referrerpolicy="no-referrer"/>'
       : '<img src="/assets/images/mansageka_emblem_1796887533532.jpg" alt="Logo Default Madrasah" style="width:72px;height:72px;object-fit:contain;" referrerpolicy="no-referrer"/>';
 
+    const academicYearOptionsHtml = buildAcademicYearOptionsHtml(s.active_academic_year || '2026/2027');
+
     container.innerHTML =
       '<div class="row g-3">' +
       '  <div class="col-lg-7"><div class="surface-card p-4 h-100">' +
@@ -7440,10 +7880,10 @@
       '    <form id="form-settings">' +
       '      <div class="row g-3 mb-3">' +
       '        <div class="col-md-6"><label class="form-label small fw-semibold">Nama Madrasah</label><input type="text" id="set-school" class="form-control form-control-sm" value="' + esc(s.school_name || 'MAN 1 Gunungkidul') + '" required/></div>' +
-      '        <div class="col-md-3"><label class="form-label small fw-semibold">Tahun Ajaran Aktif</label><input type="text" id="set-year" class="form-control form-control-sm font-mono" value="' + esc(s.active_academic_year || '2026/2027') + '" required/></div>' +
+      '        <div class="col-md-3"><label class="form-label small fw-semibold">Tahun Ajaran Aktif</label><select id="set-year" class="form-select form-select-sm font-mono" required>' + academicYearOptionsHtml + '</select></div>' +
       '        <div class="col-md-3"><label class="form-label small fw-semibold">Semester Aktif</label><select id="set-sem" class="form-select form-select-sm"><option value="GANJIL"' + (s.active_semester === 'GANJIL' ? ' selected' : '') + '>GANJIL</option><option value="GENAP"' + (s.active_semester === 'GENAP' ? ' selected' : '') + '>GENAP</option></select></div>' +
       '      </div>' +
-      '      <div class="mb-3"><label class="form-label small fw-semibold">Alamat Madrasah (Kop Surat)</label><input type="text" id="set-addr" class="form-control form-control-sm" value="' + esc(s.school_address || '') + '"/></div>' +
+      '      <div class="mb-3"><label class="form-label small fw-semibold">Alamat Madrasah (Kop Surat)</label><input type="text" id="set-addr" class="form-control form-control-sm" placeholder="Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813" value="' + esc(s.school_address || 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813') + '"/></div>' +
       '      <div class="row g-3 mb-3">' +
       '        <div class="col-md-6"><label class="form-label small fw-semibold">Nama Kepala Madrasah</label><input type="text" id="set-hm-name" class="form-control form-control-sm" value="' + esc(s.headmaster_name || '') + '"/></div>' +
       '        <div class="col-md-6"><label class="form-label small fw-semibold">NIP Kepala Madrasah</label><input type="text" id="set-hm-nip" class="form-control form-control-sm font-mono" value="' + esc(s.headmaster_nip || '') + '"/></div>' +
@@ -7453,10 +7893,10 @@
       '        <div class="col-md-6"><label class="form-label small fw-semibold">NIP Kepala Kantor Kemenag</label><input type="text" id="set-kemenag-nip" class="form-control form-control-sm font-mono" value="' + esc(s.kakemenag_nip || '') + '"/></div>' +
       '      </div>' +
       '      <div class="row g-2 mb-3">' +
-      '        <div class="col-3"><label class="form-label small fw-semibold">Bobot Tugas (%)</label><input type="number" id="set-wt" class="form-control form-control-sm font-mono" value="' + esc(s.weight_tugas ?? 30) + '"/></div>' +
-      '        <div class="col-3"><label class="form-label small fw-semibold">Bobot UH (%)</label><input type="number" id="set-wu" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uh ?? 30) + '"/></div>' +
-      '        <div class="col-3"><label class="form-label small fw-semibold">Bobot UTS (%)</label><input type="number" id="set-wts" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uts ?? 20) + '"/></div>' +
-      '        <div class="col-3"><label class="form-label small fw-semibold">Bobot UAS (%)</label><input type="number" id="set-was" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uas ?? 20) + '"/></div>' +
+      '        <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot Tugas (%)</label><input type="number" id="set-wt" class="form-control form-control-sm font-mono" value="' + esc(s.weight_tugas ?? 30) + '"/></div>' +
+      '        <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot UH (%)</label><input type="number" id="set-wu" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uh ?? 30) + '"/></div>' +
+      '        <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot UTS (%)</label><input type="number" id="set-wts" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uts ?? 20) + '"/></div>' +
+      '        <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot UAS (%)</label><input type="number" id="set-was" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uas ?? 20) + '"/></div>' +
       '      </div>' +
       '      <button type="submit" class="btn btn-sm btn-emerald">Simpan Pengaturan Umum</button>' +
       '    </form>' +
@@ -7513,6 +7953,21 @@
             },
           });
           state.settings = res.settings;
+          const newSem = state.settings.active_semester || 'GANJIL';
+          const newYr = state.settings.active_academic_year || '2026/2027';
+          state.att.semester = newSem;
+          state.att.recapSemester = newSem;
+          state.att.recapYear = newYr;
+          state.grades.semester = newSem;
+          state.grades.academicYear = newYr;
+          if (!hasRole('ADMIN')) {
+            state.coaching.semester = newSem;
+            state.journal.semester = newSem;
+          }
+          const topMetaEl = document.getElementById('topbar-meta');
+          if (topMetaEl && state.user) {
+            topMetaEl.textContent = formatRoles(state.user.roles) + ' · TA ' + newYr;
+          }
           applyBrandLogos();
           showToast('Pengaturan aplikasi berhasil diperbarui.', 'success');
         } catch (err) {
@@ -7777,23 +8232,31 @@
   // ===========================================================================
   // MODAL OPENERS
   // ===========================================================================
-  function classFilterOptionsForModal() {
+  function classFilterOptionsForModal(allowedClassIds) {
+    const classes = allowedClassIds
+      ? state.classes.filter((c) => allowedClassIds.has(Number(c.id)))
+      : state.classes;
     return (
-      '<option value="">-- Semua Kelas --</option>' +
-      state.classes
+      '<option value="">-- ' + (allowedClassIds ? 'Semua Kelas Tugas Anda' : 'Semua Kelas') + ' --</option>' +
+      classes
         .map((c) => '<option value="' + c.id + '">Kelas ' + esc(c.name) + '</option>')
         .join('')
     );
   }
 
-  function activeStudentOptions(classId) {
+  function activeStudentOptions(classId, allowedClassIds) {
     const cid = classId ? Number(classId) : null;
     const list = state.students.filter(
-      (s) => s.status === 'AKTIF' && (!cid || Number(s.class_id) === cid)
+      (s) =>
+        s.status === 'AKTIF' &&
+        (!allowedClassIds || allowedClassIds.has(Number(s.class_id))) &&
+        (!cid || Number(s.class_id) === cid)
     );
     if (list.length === 0) {
       return cid
         ? '<option value="">-- Tidak ada siswa aktif di kelas ini --</option>'
+        : allowedClassIds && allowedClassIds.size === 0
+        ? '<option value="">-- Belum ada kelas penugasan untuk peran Anda --</option>'
         : '<option value="">-- Belum ada siswa aktif --</option>';
     }
     return list
@@ -7828,12 +8291,14 @@
   }
 
   function openNewViolationModal() {
+    const scope = getCoachingScopeInfo();
+    const allowedIds = scope.all ? null : scope.classIds;
     const clsEl = document.getElementById('nv-class');
     if (clsEl) {
-      clsEl.innerHTML = classFilterOptionsForModal();
+      clsEl.innerHTML = classFilterOptionsForModal(allowedIds);
       clsEl.value = '';
     }
-    document.getElementById('nv-student').innerHTML = activeStudentOptions('');
+    document.getElementById('nv-student').innerHTML = activeStudentOptions('', allowedIds);
     document.getElementById('nv-catalog').value = '';
     syncViolationCatalogOptions();
     document.getElementById('nv-date').value = getTodayDate();
@@ -8014,12 +8479,14 @@
   }
 
   function openPositiveModal() {
+    const scope = getCoachingScopeInfo();
+    const allowedIds = scope.all ? null : scope.classIds;
     const clsEl = document.getElementById('pos-class');
     if (clsEl) {
-      clsEl.innerHTML = classFilterOptionsForModal();
+      clsEl.innerHTML = classFilterOptionsForModal(allowedIds);
       clsEl.value = '';
     }
-    document.getElementById('pos-student').innerHTML = activeStudentOptions('');
+    document.getElementById('pos-student').innerHTML = activeStudentOptions('', allowedIds);
     const posCatEl = document.getElementById('pos-catalog');
     if (posCatEl) posCatEl.value = '';
     syncPositiveCatalogOptions();
@@ -8153,6 +8620,8 @@
               '<div class="col-6 col-md-4 col-lg-3"><div class="form-check">' +
               '<input class="form-check-input eu-class-cb" type="checkbox" value="' +
               c.id +
+              '" data-grade="' +
+              esc(c.grade_level || '') +
               '" id="eu-c-' +
               c.id +
               '"' +
@@ -8221,6 +8690,17 @@
       cb.addEventListener('change', syncEuRoleAndClassVisibility);
     });
 
+    document.querySelectorAll('.btn-eu-cls-grade').forEach(function (btn) {
+      btn.onclick = function () {
+        const gr = btn.getAttribute('data-grade');
+        const cbs = Array.from(classesBox.querySelectorAll('.eu-class-cb[data-grade="' + gr + '"]'));
+        const allChecked = cbs.length > 0 && cbs.every((cb) => cb.checked);
+        cbs.forEach((cb) => {
+          cb.checked = !allChecked;
+        });
+      };
+    });
+
     const btnAll = document.getElementById('btn-eu-cls-all');
     if (btnAll) {
       btnAll.onclick = function () {
@@ -8286,8 +8766,12 @@
     document.getElementById('ec-prog-preset').value = KURIKULUM_MERDEKA_PRESETS.includes(progVal)
       ? progVal
       : '__CUSTOM__';
-    document.getElementById('ec-year').value =
-      cls.academic_year || state.settings.active_academic_year || '2026/2027';
+    const ecYearEl = document.getElementById('ec-year');
+    const targetClassYear = cls.academic_year || state.settings.active_academic_year || '2026/2027';
+    if (ecYearEl) {
+      ecYearEl.innerHTML = buildAcademicYearOptionsHtml(targetClassYear);
+      ecYearEl.value = targetClassYear;
+    }
 
     const waliSel = document.getElementById('ec-wali');
     const userList = filterEligibleWaliKelasUsers(
@@ -8328,7 +8812,7 @@
       '    <div class="text-center flex-grow-1">' +
       '      <div style="font-size:12px;font-weight:bold;">KEMENTERIAN AGAMA REPUBLIK INDONESIA</div>' +
       '      <div style="font-size:15px;font-weight:bold;">' + esc((s.school_name || 'MAN 1 GUNUNGKIDUL').toUpperCase()) + '</div>' +
-      '      <div style="font-size:11px;">' + esc(s.school_address || 'Jl. Baron KM 2, Siraman, Wonosari, Gunungkidul, DIY') + '</div>' +
+      '      <div style="font-size:11px;">' + esc(s.school_address || 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813') + '</div>' +
       '    </div>' +
       '    ' + rightLogo +
       '  </div>'

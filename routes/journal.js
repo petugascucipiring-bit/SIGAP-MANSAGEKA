@@ -336,8 +336,11 @@ function createJournalRouter(db, authMiddleware) {
           return res.status(resolved.errorStatus || 400).json({ error: resolved.error });
         }
 
+        const rawSem = String(req.query.semester || '').trim().toUpperCase();
+        const semester = rawSem === 'GANJIL' || rawSem === 'GENAP' ? rawSem : undefined;
+
         const [journals, settings, categories] = await Promise.all([
-          db.listTeacherJournals({ userId: resolved.targetUserId, month }),
+          db.listTeacherJournals({ userId: resolved.targetUserId, month, semester }),
           db.getSettings(),
           db.listJournalCategories(),
         ]);
@@ -348,6 +351,7 @@ function createJournalRouter(db, authMiddleware) {
         }));
         return res.json({
           month,
+          semester: semester || '',
           monthLabel: formatMonthLabel(month),
           targetUser: resolved.targetUser
             ? {
@@ -456,9 +460,12 @@ function createJournalRouter(db, authMiddleware) {
           });
         }
 
+        const rawSem = String(req.body.semester || '').trim().toUpperCase();
+        const semester = rawSem === 'GANJIL' || rawSem === 'GENAP' ? rawSem : undefined;
         const saved = await db.saveTeacherJournal({
           userId: req.user.id,
           date: dateStr,
+          semester,
           summaryNote: req.body.summary_note || '',
           slots: normalizedSlots,
         });
@@ -513,8 +520,11 @@ function createJournalRouter(db, authMiddleware) {
           return res.status(resolved.errorStatus || 400).json({ error: resolved.error });
         }
 
+        const rawSem = String(req.query.semester || '').trim().toUpperCase();
+        const semester = rawSem === 'GANJIL' || rawSem === 'GENAP' ? rawSem : undefined;
+
         const [journals, settings, categories] = await Promise.all([
-          db.listTeacherJournals({ userId: resolved.targetUserId, month }),
+          db.listTeacherJournals({ userId: resolved.targetUserId, month, semester }),
           db.getSettings(),
           db.listJournalCategories(),
         ]);
@@ -555,6 +565,7 @@ function createJournalRouter(db, authMiddleware) {
           req.user
         );
 
+        const semSuffix = semester ? ' | Semester ' + (semester === 'GENAP' ? 'Genap' : 'Ganjil') : '';
         let subtitle = '';
         if (resolved.targetUser) {
           const roleLabel = formatUserRoleLabel(resolved.targetUser.roles);
@@ -566,13 +577,15 @@ function createJournalRouter(db, authMiddleware) {
             ' | Jabatan/Peran: ' +
             roleLabel +
             ' | Periode: ' +
-            monthLabel;
+            monthLabel +
+            semSuffix;
         } else {
           subtitle =
             'Seluruh Guru & Kepala Madrasah | ' +
             (settings.school_name || 'MAN 1 Gunungkidul') +
             ' | Periode: ' +
-            monthLabel;
+            monthLabel +
+            semSuffix;
         }
 
         const columns = [{ key: 'no', label: 'No', width: 6, align: 'right' }];

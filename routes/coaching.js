@@ -29,6 +29,68 @@ const STAGE_LABEL_TEXT = {
   SELESAI: 'Selesai',
 };
 
+function parseSemesterParam(val) {
+  const s = String(val || '').trim().toUpperCase();
+  return s === 'GANJIL' || s === 'GENAP' ? s : undefined;
+}
+
+async function resolveCoachingScope(db, user) {
+  const roles = Array.isArray(user && user.roles) ? user.roles : [];
+  if (roles.includes('ADMIN') || roles.includes('KEPALA_MADRASAH')) {
+    return { all: true, classIds: null };
+  }
+
+  const uid = Number(user && user.id);
+  const allowed = new Set();
+  const assignedClassIds = Array.isArray(user && user.assigned_class_ids)
+    ? user.assigned_class_ids.map((id) => Number(id)).filter((n) => Number.isInteger(n) && n > 0)
+    : [];
+
+  const needsTeaching = roles.includes('GURU_MAPEL') || roles.includes('WALI_KELAS');
+  const needsHomeroom = roles.includes('WALI_KELAS');
+
+  const [teachingList, classList] = await Promise.all([
+    needsTeaching && uid ? db.listTeachingAssignments({ teacherId: uid }) : Promise.resolve([]),
+    needsHomeroom && uid ? db.listClasses() : Promise.resolve([]),
+  ]);
+
+  if (roles.includes('GURU_MAPEL')) {
+    if (teachingList.length > 0) {
+      teachingList.forEach((a) => {
+        const cid = Number(a.class_id);
+        if (Number.isInteger(cid) && cid > 0) allowed.add(cid);
+      });
+    } else if (!roles.includes('GURU_BK')) {
+      assignedClassIds.forEach((cid) => allowed.add(cid));
+    }
+  }
+
+  if (roles.includes('WALI_KELAS')) {
+    classList.forEach((c) => {
+      if (Number(c.homeroom_teacher_id) === uid) {
+        const cid = Number(c.id);
+        if (Number.isInteger(cid) && cid > 0) allowed.add(cid);
+      }
+    });
+    teachingList.forEach((a) => {
+      const cid = Number(a.class_id);
+      if (Number.isInteger(cid) && cid > 0) allowed.add(cid);
+    });
+  }
+
+  if (roles.includes('GURU_BK')) {
+    assignedClassIds.forEach((cid) => allowed.add(cid));
+  }
+
+  return { all: false, classIds: allowed };
+}
+
+function filterByCoachingScope(list, scope) {
+  if (!scope || scope.all) return list;
+  if (!scope.classIds || scope.classIds.size === 0) return [];
+  return list.filter((item) => scope.classIds.has(Number(item.class_id)));
+}
+
 function createCoachingRouter(db, authMiddleware) {
   const router = express.Router();
 
@@ -37,11 +99,17 @@ function createCoachingRouter(db, authMiddleware) {
       const stage = req.query.stage ? String(req.query.stage).trim().toUpperCase() : undefined;
       const severity = req.query.severity ? String(req.query.severity).trim().toUpperCase() : undefined;
       const studentId = req.query.studentId ? Number(req.query.studentId) : undefined;
-      const cases = await db.listViolationCases({
-        stage,
-        severity,
-        studentId: Number.isInteger(studentId) && studentId > 0 ? studentId : undefined,
-      });
+      const semester = parseSemesterParam(req.query.semester);
+      const [allCases, scope] = await Promise.all([
+        db.listViolationCases({
+          stage,
+          severity,
+          studentId: Number.isInteger(studentId) && studentId > 0 ? studentId : undefined,
+          semester,
+        }),
+        resolveCoachingScope(db, req.user),
+      ]);
+      const cases = filterByCoachingScope(allCases, scope);
       return res.json({ cases });
     } catch (err) {
       console.error('[SIGAP] GET /coaching/cases error:', err);
@@ -68,7 +136,18 @@ function createCoachingRouter(db, authMiddleware) {
             error: 'Siswa, kategori pelanggaran (Ringan/Sedang/Berat), dan kriteria manual minimal 3 karakter wajib diisi.',
           });
         }
+        const [student, scope] = await Promise.all([
+          db.findStudentById(studentId),
+          resolveCoachingScope(db, req.user),
+        ]);
+        if (!student) return res.status(404).json({ error: 'Siswa tidak ditemukan.' });
+        if (!scope.all && !scope.classIds.has(Number(student.class_id))) {
+          return res.status(403).json({
+            error: 'Anda hanya dapat mencatat pelanggaran untuk siswa di kelas sesuai penugasan Anda.',
+          });
+        }
         const catalogId = req.body.catalog_id ? Number(req.body.catalog_id) : null;
+        const semester = parseSemesterParam(req.body.semester);
         const created = await db.createViolationCase({
           student_id: studentId,
           severity,
@@ -76,6 +155,7 @@ function createCoachingRouter(db, authMiddleware) {
           catalog_id: Number.isInteger(catalogId) && catalogId > 0 ? catalogId : null,
           description: req.body.description || '',
           occurred_on: req.body.occurred_on,
+          semester,
           initial_stage: 'GURU_MAPEL',
           reported_by: req.user.id,
         });
@@ -212,6 +292,14 @@ function createCoachingRouter(db, authMiddleware) {
               error: 'Tahap 3 ini hanya dapat ditangani oleh Guru BK setelah pelimpahan dari Wali Kelas.',
             });
           }
+          const bkAssigned = Array.isArray(req.user.assigned_class_ids)
+            ? req.user.assigned_class_ids.map((id) => Number(id))
+            : [];
+          if (!bkAssigned.includes(Number(current.class_id))) {
+            return res.status(403).json({
+              error: `Penanganan Tahap 3 untuk kelas ${current.class_name} hanya dapat dilakukan oleh Guru BK yang ditugaskan pada kelas/jenjang tersebut.`,
+            });
+          }
           if (Number(current.bk_count || 0) >= 3) {
             return res.status(400).json({
               error: 'Guru BK maksimal menangani 3 kali dan harus dialihkan ke Kepala Madrasah.',
@@ -318,6 +406,13 @@ function createCoachingRouter(db, authMiddleware) {
         const reporterId = current.reported_by ? Number(current.reported_by) : null;
         const homeroomId = current.homeroom_teacher_id ? Number(current.homeroom_teacher_id) : null;
 
+        const scope = await resolveCoachingScope(db, req.user);
+        if (!scope.all && !scope.classIds.has(Number(current.class_id))) {
+          return res.status(403).json({
+            error: 'Anda tidak memiliki akses ke riwayat penanganan untuk kelas siswa ini.',
+          });
+        }
+
         let allowed = userRoles.includes('ADMIN');
         if (!allowed) {
           if (stage === 'GURU_MAPEL') {
@@ -381,9 +476,15 @@ function createCoachingRouter(db, authMiddleware) {
       if (!['docx', 'pdf'].includes(format)) {
         return res.status(400).json({ error: 'Format berita acara harus docx atau pdf.' });
       }
-      const found = await db.getMinuteById(minuteId);
+      const [found, scope] = await Promise.all([
+        db.getMinuteById(minuteId),
+        resolveCoachingScope(db, req.user),
+      ]);
       if (!found || !found.caseData) {
         return res.status(404).json({ error: 'Berita acara tidak ditemukan.' });
+      }
+      if (!scope.all && !scope.classIds.has(Number(found.caseData.class_id))) {
+        return res.status(403).json({ error: 'Anda tidak memiliki akses ke berita acara untuk kelas siswa ini.' });
       }
       const settings = await db.getSettings();
       const safeDoc = found.minute.document_number.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -414,10 +515,16 @@ function createCoachingRouter(db, authMiddleware) {
     try {
       const studentId = req.query.studentId ? Number(req.query.studentId) : undefined;
       const aspect = req.query.aspect ? String(req.query.aspect).trim().toUpperCase() : undefined;
-      const positives = await db.listPositiveRecords({
-        studentId: Number.isInteger(studentId) && studentId > 0 ? studentId : undefined,
-        aspect,
-      });
+      const semester = parseSemesterParam(req.query.semester);
+      const [allPositives, scope] = await Promise.all([
+        db.listPositiveRecords({
+          studentId: Number.isInteger(studentId) && studentId > 0 ? studentId : undefined,
+          aspect,
+          semester,
+        }),
+        resolveCoachingScope(db, req.user),
+      ]);
+      const positives = filterByCoachingScope(allPositives, scope);
       return res.json({ positives });
     } catch (err) {
       console.error('[SIGAP] GET /coaching/positives error:', err);
@@ -442,12 +549,24 @@ function createCoachingRouter(db, authMiddleware) {
         if (!Number.isInteger(studentId) || studentId <= 0 || !VALID_ASPECTS.includes(aspect) || manualCriteria.length < 3) {
           return res.status(400).json({ error: 'Siswa, aspek catatan positif, dan kriteria manual wajib diisi.' });
         }
+        const [student, scope] = await Promise.all([
+          db.findStudentById(studentId),
+          resolveCoachingScope(db, req.user),
+        ]);
+        if (!student) return res.status(404).json({ error: 'Siswa tidak ditemukan.' });
+        if (!scope.all && !scope.classIds.has(Number(student.class_id))) {
+          return res.status(403).json({
+            error: 'Anda hanya dapat mencatat catatan positif untuk siswa di kelas sesuai penugasan Anda.',
+          });
+        }
+        const semester = parseSemesterParam(req.body.semester);
         const record = await db.createPositiveRecord({
           student_id: studentId,
           aspect,
           manual_criteria: manualCriteria,
           description: req.body.description || '',
           recorded_on: req.body.recorded_on,
+          semester,
           recorded_by: req.user.id,
         });
         if (!record) return res.status(404).json({ error: 'Siswa tidak ditemukan.' });
@@ -463,10 +582,16 @@ function createCoachingRouter(db, authMiddleware) {
     try {
       const studentId = req.query.studentId ? Number(req.query.studentId) : undefined;
       const level = req.query.level ? String(req.query.level).trim().toUpperCase() : undefined;
-      const achievements = await db.listAchievements({
-        studentId: Number.isInteger(studentId) && studentId > 0 ? studentId : undefined,
-        level,
-      });
+      const semester = parseSemesterParam(req.query.semester);
+      const [allAchievements, scope] = await Promise.all([
+        db.listAchievements({
+          studentId: Number.isInteger(studentId) && studentId > 0 ? studentId : undefined,
+          level,
+          semester,
+        }),
+        resolveCoachingScope(db, req.user),
+      ]);
+      const achievements = filterByCoachingScope(allAchievements, scope);
       return res.json({ achievements });
     } catch (err) {
       console.error('[SIGAP] GET /coaching/achievements error:', err);
@@ -512,6 +637,7 @@ function createCoachingRouter(db, authMiddleware) {
           });
         }
 
+        const semester = parseSemesterParam(req.body.semester);
         const achievement = await db.createAchievement({
           student_id: studentId,
           title,
@@ -519,6 +645,7 @@ function createCoachingRouter(db, authMiddleware) {
           rank_result: rankResult,
           organizer: req.body.organizer || '',
           achieved_on: req.body.achieved_on,
+          semester,
           certificate_note: req.body.certificate_note || '',
           recorded_by: req.user.id,
         });
@@ -538,7 +665,11 @@ function createCoachingRouter(db, authMiddleware) {
         return res.status(400).json({ error: 'Format ekspor tidak didukung.' });
       }
       const tab = String(req.query.tab || 'cases').toLowerCase();
-      const settings = await db.getSettings();
+      const semester = parseSemesterParam(req.query.semester);
+      const [settings, scope] = await Promise.all([
+        db.getSettings(),
+        resolveCoachingScope(db, req.user),
+      ]);
       const footerLines = [
         'Wonosari, ' + new Date().toISOString().slice(0, 10),
         'Petugas Pembinaan Siswa,',
@@ -549,14 +680,15 @@ function createCoachingRouter(db, authMiddleware) {
       let subtitle =
         (settings.school_name || 'MAN 1 Gunungkidul') +
         ' · Tahun Ajaran ' +
-        (settings.active_academic_year || '2026/2027');
+        (settings.active_academic_year || '2026/2027') +
+        (semester ? ' · Semester ' + (semester === 'GENAP' ? 'Genap' : 'Ganjil') : '');
       let columns = [];
       let rows = [];
       let filenameBase = 'rekap-pembinaan';
 
       if (tab === 'positives') {
         const aspect = req.query.aspect ? String(req.query.aspect).trim().toUpperCase() : undefined;
-        const list = await db.listPositiveRecords({ aspect });
+        const list = filterByCoachingScope(await db.listPositiveRecords({ aspect, semester }), scope);
         title = 'REKAP CATATAN PERILAKU POSITIF SISWA';
         filenameBase = 'rekap-catatan-positif';
         columns = [
@@ -581,7 +713,7 @@ function createCoachingRouter(db, authMiddleware) {
         }));
       } else if (tab === 'achievements') {
         const level = req.query.level ? String(req.query.level).trim().toUpperCase() : undefined;
-        const list = await db.listAchievements({ level });
+        const list = filterByCoachingScope(await db.listAchievements({ level, semester }), scope);
         title = 'REKAP PRESTASI PESERTA DIDIK (INPUT WALI KELAS)';
         filenameBase = 'rekap-prestasi-siswa';
         columns = [
@@ -609,7 +741,7 @@ function createCoachingRouter(db, authMiddleware) {
       } else {
         const stage = req.query.stage ? String(req.query.stage).trim().toUpperCase() : undefined;
         const severity = req.query.severity ? String(req.query.severity).trim().toUpperCase() : undefined;
-        const list = await db.listViolationCases({ stage, severity });
+        const list = filterByCoachingScope(await db.listViolationCases({ stage, severity, semester }), scope);
         title = 'REKAP KASUS PELANGGARAN & PEMBINAAN BERJENJANG';
         filenameBase = 'rekap-pelanggaran-berjenjang';
         columns = [

@@ -14,7 +14,7 @@ USE sigap_mansageka;
 CREATE TABLE IF NOT EXISTS app_settings (
   id INT AUTO_INCREMENT PRIMARY KEY,
   school_name VARCHAR(160) NOT NULL DEFAULT 'MAN 1 Gunungkidul',
-  school_address VARCHAR(255) NOT NULL DEFAULT 'Jl. Baron KM 2, Siraman, Wonosari, Gunungkidul, DIY 55851',
+  school_address VARCHAR(255) NOT NULL DEFAULT 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813',
   app_name VARCHAR(100) NOT NULL DEFAULT 'SIGAP MANSAGEKA',
   active_academic_year VARCHAR(20) NOT NULL DEFAULT '2026/2027',
   active_semester ENUM('GANJIL', 'GENAP') NOT NULL DEFAULT 'GANJIL',
@@ -183,16 +183,18 @@ CREATE TABLE IF NOT EXISTS teaching_assignments (
     REFERENCES classes(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 9. SESI PERTEMUAN GURU MAPEL (NOMOR PERTEMUAN OTOMATIS 1, 2, 3, ...)
+-- 9. SESI PERTEMUAN GURU MAPEL (NOMOR PERTEMUAN OTOMATIS 1, 2, 3, ... PER SEMESTER AKTIF)
 CREATE TABLE IF NOT EXISTS subject_sessions (
   id INT AUTO_INCREMENT PRIMARY KEY,
   assignment_id INT NOT NULL,
+  academic_year VARCHAR(20) NOT NULL DEFAULT '2026/2027',
+  semester ENUM('GANJIL', 'GENAP') NOT NULL DEFAULT 'GANJIL',
   meeting_number INT NOT NULL,
   session_date DATE NOT NULL,
   topic VARCHAR(255) NOT NULL DEFAULT '',
   created_by INT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE KEY uniq_assignment_meeting (assignment_id, meeting_number),
+  UNIQUE KEY uniq_assignment_sem_meeting (assignment_id, academic_year, semester, meeting_number),
   CONSTRAINT fk_ss_assignment FOREIGN KEY (assignment_id)
     REFERENCES teaching_assignments(id) ON DELETE CASCADE,
   CONSTRAINT fk_ss_user FOREIGN KEY (created_by)
@@ -320,6 +322,7 @@ CREATE TABLE IF NOT EXISTS violation_cases (
   catalog_id INT NULL,
   description TEXT NULL,
   occurred_on DATE NOT NULL,
+  semester ENUM('GANJIL', 'GENAP') NOT NULL DEFAULT 'GANJIL',
   reported_by INT NULL,
   current_stage ENUM('GURU_MAPEL', 'WALI_KELAS', 'GURU_BK', 'KEPALA_MADRASAH', 'SELESAI') NOT NULL DEFAULT 'GURU_MAPEL',
   mapel_count TINYINT NOT NULL DEFAULT 0,
@@ -381,6 +384,7 @@ CREATE TABLE IF NOT EXISTS positive_records (
   manual_criteria VARCHAR(255) NOT NULL,
   description TEXT NULL,
   recorded_on DATE NOT NULL,
+  semester ENUM('GANJIL', 'GENAP') NOT NULL DEFAULT 'GANJIL',
   recorded_by INT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_pr_student FOREIGN KEY (student_id)
@@ -398,6 +402,7 @@ CREATE TABLE IF NOT EXISTS student_achievements (
   rank_result VARCHAR(80) NOT NULL,
   organizer VARCHAR(160) NULL,
   achieved_on DATE NOT NULL,
+  semester ENUM('GANJIL', 'GENAP') NOT NULL DEFAULT 'GANJIL',
   certificate_note TEXT NULL,
   recorded_by INT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -412,6 +417,7 @@ CREATE TABLE IF NOT EXISTS teacher_journals (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL,
   journal_date DATE NOT NULL,
+  semester ENUM('GANJIL', 'GENAP') NOT NULL DEFAULT 'GANJIL',
   summary_note TEXT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

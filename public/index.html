@@ -2,7 +2,7 @@
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
     <title>SIGAP MANSAGEKA — Sistem Informasi Grade, Absensi &amp; Pembinaan Berjenjang</title>
     <meta
       name="description"
@@ -24,7 +24,7 @@
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
     />
-    <link rel="stylesheet" href="/css/app.css?v=20261217-2" />
+    <link rel="stylesheet" href="/css/app.css?v=20261218-4" />
   </head>
   <body>
     <!-- HALAMAN AUTENTIKASI / AKTIVASI ADMIN PERTAMA -->
@@ -99,7 +99,7 @@
                 <input type="password" id="login-password" class="form-control" placeholder="Masukkan kata sandi" autocomplete="current-password" required />
               </div>
               <button type="submit" class="btn btn-emerald w-100 py-2 fw-semibold">
-                Masuk ke SIGAP MANSAGEKA
+                MASUK
               </button>
             </form>
 
@@ -109,33 +109,35 @@
                 target="_blank"
                 rel="noopener noreferrer"
                 class="link-primary fw-medium text-decoration-underline link-underline-opacity-50 link-underline-opacity-100-hover"
-              >Versi 2.0.20261217204911</a>
+              >Versi 2.1.202612181117155</a>
               <a
                 href="#modalAboutMe"
                 id="btn-about-me"
                 data-bs-toggle="modal"
                 data-bs-target="#modalAboutMe"
                 class="link-primary fw-medium text-decoration-underline link-underline-opacity-50 link-underline-opacity-100-hover"
-              >About Me</a>
+              >Mansageka</a>
             </div>
           </div>
         </div>
 
-        <div class="auth-panel-visual d-none d-lg-block">
-          <img
-            src="/assets/images/mansageka_campus_1796887534079.jpg"
-            alt="Kampus MAN 1 Gunungkidul"
-            class="auth-campus-img"
-            referrerpolicy="no-referrer"
-            onerror="this.style.display='none';"
-          />
-          <div class="auth-visual-scrim">
-            <div class="auth-visual-caption">
-              <div class="small text-white-50 mb-1">Kementerian Agama Kabupaten Gunungkidul</div>
-              <h2 class="h4 fw-bold text-white mb-2">
+        <div class="auth-panel-visual d-none d-lg-flex">
+          <div class="auth-visual-stage">
+            <div class="auth-visual-frame">
+              <img
+                src="/assets/images/mansageka_kampus_16x9_1797560173294.jpg"
+                alt="Kompleks Kampus Terpadu MAN 1 Gunungkidul"
+                class="auth-campus-img"
+                referrerpolicy="no-referrer"
+                onerror="this.style.display='none';"
+              />
+            </div>
+            <div class="auth-visual-caption-bar">
+              <div class="small fw-semibold text-success mb-1">Kementerian Agama Kabupaten Gunungkidul</div>
+              <h2 class="h5 fw-bold mb-1">
                 Sistem Informasi Grade, Absensi, dan Pembinaan Berjenjang
               </h2>
-              <p class="small text-white-50 mb-0">
+              <p class="small text-secondary mb-0">
                 Terintegrasi untuk Wali Kelas, Guru Mata Pelajaran, Guru BK, Kepala Madrasah, dan Administrator dengan Berita Acara digital dan ekspor resmi.
               </p>
             </div>
@@ -164,22 +166,89 @@
             <i class="bi bi-grid-1x2"></i>
             <span class="nav-label">Beranda Eksekutif</span>
           </button>
-          <button type="button" class="nav-item-btn" data-view="attendance" title="Absensi & Rekap">
-            <i class="bi bi-calendar2-check"></i>
-            <span class="nav-label">Absensi &amp; Rekap</span>
-          </button>
-          <button type="button" class="nav-item-btn" data-view="grades" title="Entry Nilai Mapel">
-            <i class="bi bi-journal-check"></i>
-            <span class="nav-label">Entry Nilai Mapel</span>
-          </button>
-          <button type="button" class="nav-item-btn" data-view="coaching" title="Pembinaan Berjenjang">
-            <i class="bi bi-diagram-3"></i>
-            <span class="nav-label">Pembinaan Berjenjang</span>
-          </button>
-          <button type="button" class="nav-item-btn d-none" data-view="journal" title="Jurnal Harian Guru">
-            <i class="bi bi-journal-richtext"></i>
-            <span class="nav-label">Jurnal Harian Guru</span>
-          </button>
+          <div class="nav-admin-group d-none" id="desktop-attendance-group" data-user-group="attendance">
+            <button type="button" class="nav-item-btn" id="desktop-attendance-toggle" data-group-toggle="attendance" aria-expanded="false" title="Absensi &amp; Rekap">
+              <i class="bi bi-calendar2-check"></i>
+              <span class="nav-label">Absensi &amp; Rekap</span>
+              <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+            </button>
+            <div class="nav-submenu d-none" id="desktop-attendance-subnav">
+              <div class="nav-submenu-heading d-none">Absensi &amp; Rekap</div>
+              <button type="button" class="nav-subitem-btn" data-user-view="attendance" data-user-tab="daily" title="Input Absensi">
+                <i class="bi bi-pencil-square"></i>
+                <span>Input Absensi</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-user-view="attendance" data-user-tab="recap" title="Rekap Harian / Bulanan / Semester / Tahunan">
+                <i class="bi bi-file-earmark-bar-graph"></i>
+                <span>Rekap Harian / Bulanan / Semester / Tahunan</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="nav-admin-group d-none" id="desktop-grades-group" data-user-group="grades">
+            <button type="button" class="nav-item-btn" id="desktop-grades-toggle" data-group-toggle="grades" aria-expanded="false" title="Entry Nilai Mapel">
+              <i class="bi bi-journal-check"></i>
+              <span class="nav-label">Entry Nilai Mapel</span>
+              <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+            </button>
+            <div class="nav-submenu d-none" id="desktop-grades-subnav">
+              <div class="nav-submenu-heading d-none">Entry Nilai Mapel</div>
+              <button type="button" class="nav-subitem-btn" data-user-view="grades" data-user-tab="input" title="Input Nilai">
+                <i class="bi bi-pencil-square"></i>
+                <span>Input Nilai</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-user-view="grades" data-user-tab="recap" title="Rekap Nilai Mapel">
+                <i class="bi bi-table"></i>
+                <span>Rekap Nilai Mapel</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-user-view="grades" data-user-tab="class_recap" title="Rekap Lintas Mapel Kelas">
+                <i class="bi bi-grid-3x3-gap"></i>
+                <span>Rekap Lintas Mapel Kelas</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="nav-admin-group d-none" id="desktop-coaching-group" data-user-group="coaching">
+            <button type="button" class="nav-item-btn" id="desktop-coaching-toggle" data-group-toggle="coaching" aria-expanded="false" title="Pembinaan Berjenjang">
+              <i class="bi bi-diagram-3"></i>
+              <span class="nav-label">Pembinaan Berjenjang</span>
+              <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+            </button>
+            <div class="nav-submenu d-none" id="desktop-coaching-subnav">
+              <div class="nav-submenu-heading d-none">Pembinaan Berjenjang</div>
+              <button type="button" class="nav-subitem-btn" data-user-view="coaching" data-user-tab="cases" title="Pelanggaran &amp; Eskalasi">
+                <i class="bi bi-exclamation-triangle"></i>
+                <span>Pelanggaran &amp; Eskalasi</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-user-view="coaching" data-user-tab="positives" title="Catatan Positif">
+                <i class="bi bi-hand-thumbs-up"></i>
+                <span>Catatan Positif</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-user-view="coaching" data-user-tab="achievements" title="Prestasi (Wali Kelas)">
+                <i class="bi bi-trophy"></i>
+                <span>Prestasi (Wali Kelas)</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="nav-admin-group d-none" id="desktop-journal-group" data-user-group="journal">
+            <button type="button" class="nav-item-btn" id="desktop-journal-toggle" data-group-toggle="journal" aria-expanded="false" title="Jurnal Harian Guru">
+              <i class="bi bi-journal-richtext"></i>
+              <span class="nav-label">Jurnal Harian Guru</span>
+              <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+            </button>
+            <div class="nav-submenu d-none" id="desktop-journal-subnav">
+              <div class="nav-submenu-heading d-none">Jurnal Harian Guru</div>
+              <button type="button" class="nav-subitem-btn" data-user-view="journal" data-user-tab="daily" title="Input Jurnal Harian">
+                <i class="bi bi-pencil-square"></i>
+                <span>Input Jurnal Harian</span>
+              </button>
+              <button type="button" class="nav-subitem-btn" data-user-view="journal" data-user-tab="recap" title="Rekap Bulanan &amp; Cetak Laporan">
+                <i class="bi bi-file-earmark-bar-graph"></i>
+                <span>Rekap Bulanan &amp; Cetak Laporan</span>
+              </button>
+            </div>
+          </div>
           <div class="nav-admin-group d-none" id="desktop-admin-group">
             <button type="button" class="nav-item-btn is-expanded" data-view="master" id="desktop-admin-toggle" aria-expanded="true" title="Panel Administrasi">
               <i class="bi bi-sliders"></i>
@@ -279,18 +348,75 @@
             <button type="button" class="nav-item-btn active" data-view="dashboard" data-bs-dismiss="offcanvas">
               <i class="bi bi-grid-1x2"></i><span>Beranda Eksekutif</span>
             </button>
-            <button type="button" class="nav-item-btn" data-view="attendance" data-bs-dismiss="offcanvas">
-              <i class="bi bi-calendar2-check"></i><span>Absensi &amp; Rekap</span>
-            </button>
-            <button type="button" class="nav-item-btn" data-view="grades" data-bs-dismiss="offcanvas">
-              <i class="bi bi-journal-check"></i><span>Entry Nilai Mapel</span>
-            </button>
-            <button type="button" class="nav-item-btn" data-view="coaching" data-bs-dismiss="offcanvas">
-              <i class="bi bi-diagram-3"></i><span>Pembinaan Berjenjang</span>
-            </button>
-            <button type="button" class="nav-item-btn d-none" data-view="journal" data-bs-dismiss="offcanvas">
-              <i class="bi bi-journal-richtext"></i><span>Jurnal Harian Guru</span>
-            </button>
+            <div class="nav-admin-group d-none" id="mobile-attendance-group" data-user-group="attendance">
+              <button type="button" class="nav-item-btn" id="mobile-attendance-toggle" data-group-toggle="attendance" aria-expanded="false">
+                <i class="bi bi-calendar2-check"></i>
+                <span class="nav-label">Absensi &amp; Rekap</span>
+                <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+              </button>
+              <div class="nav-submenu d-none" id="mobile-attendance-subnav">
+                <button type="button" class="nav-subitem-btn" data-user-view="attendance" data-user-tab="daily" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-pencil-square"></i><span>Input Absensi</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-user-view="attendance" data-user-tab="recap" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-file-earmark-bar-graph"></i><span>Rekap Harian / Bulanan / Semester / Tahunan</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="nav-admin-group d-none" id="mobile-grades-group" data-user-group="grades">
+              <button type="button" class="nav-item-btn" id="mobile-grades-toggle" data-group-toggle="grades" aria-expanded="false">
+                <i class="bi bi-journal-check"></i>
+                <span class="nav-label">Entry Nilai Mapel</span>
+                <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+              </button>
+              <div class="nav-submenu d-none" id="mobile-grades-subnav">
+                <button type="button" class="nav-subitem-btn" data-user-view="grades" data-user-tab="input" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-pencil-square"></i><span>Input Nilai</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-user-view="grades" data-user-tab="recap" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-table"></i><span>Rekap Nilai Mapel</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-user-view="grades" data-user-tab="class_recap" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-grid-3x3-gap"></i><span>Rekap Lintas Mapel Kelas</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="nav-admin-group d-none" id="mobile-coaching-group" data-user-group="coaching">
+              <button type="button" class="nav-item-btn" id="mobile-coaching-toggle" data-group-toggle="coaching" aria-expanded="false">
+                <i class="bi bi-diagram-3"></i>
+                <span class="nav-label">Pembinaan Berjenjang</span>
+                <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+              </button>
+              <div class="nav-submenu d-none" id="mobile-coaching-subnav">
+                <button type="button" class="nav-subitem-btn" data-user-view="coaching" data-user-tab="cases" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-exclamation-triangle"></i><span>Pelanggaran &amp; Eskalasi</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-user-view="coaching" data-user-tab="positives" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-hand-thumbs-up"></i><span>Catatan Positif</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-user-view="coaching" data-user-tab="achievements" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-trophy"></i><span>Prestasi (Wali Kelas)</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="nav-admin-group d-none" id="mobile-journal-group" data-user-group="journal">
+              <button type="button" class="nav-item-btn" id="mobile-journal-toggle" data-group-toggle="journal" aria-expanded="false">
+                <i class="bi bi-journal-richtext"></i>
+                <span class="nav-label">Jurnal Harian Guru</span>
+                <i class="bi bi-chevron-down ms-auto nav-chevron"></i>
+              </button>
+              <div class="nav-submenu d-none" id="mobile-journal-subnav">
+                <button type="button" class="nav-subitem-btn" data-user-view="journal" data-user-tab="daily" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-pencil-square"></i><span>Input Jurnal Harian</span>
+                </button>
+                <button type="button" class="nav-subitem-btn" data-user-view="journal" data-user-tab="recap" data-bs-dismiss="offcanvas">
+                  <i class="bi bi-file-earmark-bar-graph"></i><span>Rekap Bulanan &amp; Cetak Laporan</span>
+                </button>
+              </div>
+            </div>
             <div class="nav-admin-group d-none" id="mobile-admin-group">
               <button type="button" class="nav-item-btn is-expanded" data-view="master" id="mobile-admin-toggle" aria-expanded="true">
                 <i class="bi bi-sliders"></i>
@@ -359,7 +485,7 @@
 
       <div class="workspace-main">
         <header class="topbar no-print">
-          <div class="d-flex align-items-center gap-3 min-w-0">
+          <div class="d-flex align-items-center gap-3 min-w-0 topbar-left">
             <button
               class="btn btn-sm btn-outline-secondary d-lg-none flex-shrink-0"
               type="button"
@@ -379,12 +505,12 @@
               </div>
               <span class="top-brand-divider" aria-hidden="true"></span>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 topbar-title-wrap">
               <div class="topbar-breadcrumb text-truncate" id="topbar-title">Beranda Eksekutif</div>
             </div>
           </div>
 
-          <div class="d-flex align-items-center gap-2 gap-md-3 flex-shrink-0">
+          <div class="d-flex align-items-center gap-2 gap-md-3 flex-shrink-0 topbar-actions">
             <button
               type="button"
               class="btn btn-sm admin-guide-btn d-none align-items-center gap-2 text-nowrap"
@@ -538,9 +664,6 @@
               <div class="small fw-semibold text-slate-900 text-nowrap topbar-user-name-el" id="topbar-user-name">-</div>
               <div class="text-secondary text-nowrap topbar-user-meta-el" style="font-size: 0.75rem;" id="topbar-meta">-</div>
             </div>
-            <button type="button" id="btn-primary-context" class="btn btn-emerald btn-sm px-3 py-2 text-nowrap">
-              <i class="bi bi-plus-lg me-1"></i> <span id="btn-primary-context-label">Catat Pelanggaran</span>
-            </button>
             <button
               type="button"
               id="btn-logout-topbar"
@@ -559,22 +682,129 @@
               <i class="bi bi-grid-1x2"></i>
               <span>Beranda Eksekutif</span>
             </button>
-            <button type="button" class="nav-item-btn" data-view="attendance">
-              <i class="bi bi-calendar2-check"></i>
-              <span>Absensi &amp; Rekap</span>
-            </button>
-            <button type="button" class="nav-item-btn" data-view="grades">
-              <i class="bi bi-journal-check"></i>
-              <span>Entry Nilai Mapel</span>
-            </button>
-            <button type="button" class="nav-item-btn" data-view="coaching">
-              <i class="bi bi-diagram-3"></i>
-              <span>Pembinaan Berjenjang</span>
-            </button>
-            <button type="button" class="nav-item-btn d-none" data-view="journal">
-              <i class="bi bi-journal-richtext"></i>
-              <span>Jurnal Harian Guru</span>
-            </button>
+            <div class="dropdown d-none" id="top-attendance-group" data-user-group="attendance">
+              <button
+                type="button"
+                class="nav-item-btn dropdown-toggle"
+                id="top-attendance-toggle"
+                data-group-toggle="attendance"
+                data-bs-toggle="dropdown"
+                aria-expanded="false"
+              >
+                <i class="bi bi-calendar2-check"></i>
+                <span class="nav-label">Absensi &amp; Rekap</span>
+              </button>
+              <ul class="dropdown-menu top-admin-dropdown-menu" aria-labelledby="top-attendance-toggle">
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-user-view="attendance" data-user-tab="daily">
+                    <i class="bi bi-pencil-square"></i>
+                    <span>Input Absensi</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-user-view="attendance" data-user-tab="recap">
+                    <i class="bi bi-file-earmark-bar-graph"></i>
+                    <span>Rekap Harian / Bulanan / Semester / Tahunan</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div class="dropdown d-none" id="top-grades-group" data-user-group="grades">
+              <button
+                type="button"
+                class="nav-item-btn dropdown-toggle"
+                id="top-grades-toggle"
+                data-group-toggle="grades"
+                data-bs-toggle="dropdown"
+                aria-expanded="false"
+              >
+                <i class="bi bi-journal-check"></i>
+                <span class="nav-label">Entry Nilai Mapel</span>
+              </button>
+              <ul class="dropdown-menu top-admin-dropdown-menu" aria-labelledby="top-grades-toggle">
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-user-view="grades" data-user-tab="input">
+                    <i class="bi bi-pencil-square"></i>
+                    <span>Input Nilai</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-user-view="grades" data-user-tab="recap">
+                    <i class="bi bi-table"></i>
+                    <span>Rekap Nilai Mapel</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-user-view="grades" data-user-tab="class_recap">
+                    <i class="bi bi-grid-3x3-gap"></i>
+                    <span>Rekap Lintas Mapel Kelas</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div class="dropdown d-none" id="top-coaching-group" data-user-group="coaching">
+              <button
+                type="button"
+                class="nav-item-btn dropdown-toggle"
+                id="top-coaching-toggle"
+                data-group-toggle="coaching"
+                data-bs-toggle="dropdown"
+                aria-expanded="false"
+              >
+                <i class="bi bi-diagram-3"></i>
+                <span class="nav-label">Pembinaan Berjenjang</span>
+              </button>
+              <ul class="dropdown-menu top-admin-dropdown-menu" aria-labelledby="top-coaching-toggle">
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-user-view="coaching" data-user-tab="cases">
+                    <i class="bi bi-exclamation-triangle"></i>
+                    <span>Pelanggaran &amp; Eskalasi</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-user-view="coaching" data-user-tab="positives">
+                    <i class="bi bi-hand-thumbs-up"></i>
+                    <span>Catatan Positif</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-user-view="coaching" data-user-tab="achievements">
+                    <i class="bi bi-trophy"></i>
+                    <span>Prestasi (Wali Kelas)</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div class="dropdown d-none" id="top-journal-group" data-user-group="journal">
+              <button
+                type="button"
+                class="nav-item-btn dropdown-toggle"
+                id="top-journal-toggle"
+                data-group-toggle="journal"
+                data-bs-toggle="dropdown"
+                aria-expanded="false"
+              >
+                <i class="bi bi-journal-richtext"></i>
+                <span class="nav-label">Jurnal Harian Guru</span>
+              </button>
+              <ul class="dropdown-menu top-admin-dropdown-menu" aria-labelledby="top-journal-toggle">
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-user-view="journal" data-user-tab="daily">
+                    <i class="bi bi-pencil-square"></i>
+                    <span>Input Jurnal Harian</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="dropdown-item nav-subitem-btn" data-user-view="journal" data-user-tab="recap">
+                    <i class="bi bi-file-earmark-bar-graph"></i>
+                    <span>Rekap Bulanan &amp; Cetak Laporan</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
             <div class="dropdown d-none" id="top-admin-group">
               <button
                 type="button"
@@ -1024,8 +1254,11 @@
               </div>
               <div id="eu-classes-wrap" class="mb-3 d-none border rounded p-3 bg-light">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                  <label class="form-label small fw-semibold mb-0">Pilihan Kelas yang Tersedia (Guru Mapel &amp; Guru BK)</label>
-                  <div class="d-flex gap-1">
+                  <label class="form-label small fw-semibold mb-0">Pilihan Kelas / Jenjang Tugas (Guru Mapel &amp; Guru BK)</label>
+                  <div class="d-flex flex-wrap gap-1">
+                    <button type="button" class="btn btn-sm btn-light border py-0 px-2 btn-eu-cls-grade" data-grade="X">Jenjang X</button>
+                    <button type="button" class="btn btn-sm btn-light border py-0 px-2 btn-eu-cls-grade" data-grade="XI">Jenjang XI</button>
+                    <button type="button" class="btn btn-sm btn-light border py-0 px-2 btn-eu-cls-grade" data-grade="XII">Jenjang XII</button>
                     <button type="button" class="btn btn-sm btn-light border py-0 px-2" id="btn-eu-cls-all">Pilih Semua</button>
                     <button type="button" class="btn btn-sm btn-light border py-0 px-2" id="btn-eu-cls-none">Kosongkan</button>
                   </div>
@@ -1144,7 +1377,7 @@
               <div class="row g-2 mb-0">
                 <div class="col-5">
                   <label for="ec-year" class="form-label small fw-semibold">Tahun Ajaran</label>
-                  <input type="text" id="ec-year" class="form-control form-control-sm font-mono" placeholder="2026/2027" required />
+                  <select id="ec-year" class="form-select form-select-sm font-mono" required></select>
                 </div>
                 <div class="col-7">
                   <label for="ec-wali" class="form-label small fw-semibold">Wali Kelas (Peran Wali Kelas)</label>
@@ -1292,7 +1525,7 @@
       integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
       crossorigin="anonymous"
     ></script>
-    <script src="/js/api.js?v=20261217-2"></script>
-    <script src="/js/app.js?v=20261217-2"></script>
+    <script src="/js/api.js?v=20261217-3"></script>
+    <script src="/js/app.js?v=20261218-4"></script>
   </body>
 </html>
