@@ -71,27 +71,24 @@ function createMysqlAdapter() {
       await pool.query(statements);
     }
     const [cols] = await pool.execute(
-      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'app_settings'`
+      `SELECT COLUMN_NAME AS col_name FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'app_settings'`
     );
-    const colSet = new Set(cols.map((c) => c.COLUMN_NAME));
-    if (!colSet.has('logo_kemenag')) {
-      await pool.execute('ALTER TABLE app_settings ADD COLUMN logo_kemenag MEDIUMTEXT NULL');
+    const colSet = new Set(cols.map((c) => String(c.col_name || c.COLUMN_NAME || '').toLowerCase()));
+    async function addAppSettingsColumn(name, ddl) {
+      if (colSet.has(name.toLowerCase())) return;
+      try {
+        await pool.execute('ALTER TABLE app_settings ADD COLUMN ' + ddl);
+      } catch (err) {
+        if (err && (err.code === 'ER_DUP_FIELDNAME' || err.errno === 1060)) return;
+        throw err;
+      }
     }
-    if (!colSet.has('logo_madrasah')) {
-      await pool.execute('ALTER TABLE app_settings ADD COLUMN logo_madrasah MEDIUMTEXT NULL');
-    }
-    if (!colSet.has('favicon_data')) {
-      await pool.execute('ALTER TABLE app_settings ADD COLUMN favicon_data MEDIUMTEXT NULL');
-    }
-    if (!colSet.has('logos_updated_at')) {
-      await pool.execute("ALTER TABLE app_settings ADD COLUMN logos_updated_at VARCHAR(32) NOT NULL DEFAULT ''");
-    }
-    if (!colSet.has('kakemenag_name')) {
-      await pool.execute("ALTER TABLE app_settings ADD COLUMN kakemenag_name VARCHAR(120) NOT NULL DEFAULT ''");
-    }
-    if (!colSet.has('kakemenag_nip')) {
-      await pool.execute("ALTER TABLE app_settings ADD COLUMN kakemenag_nip VARCHAR(40) NOT NULL DEFAULT ''");
-    }
+    await addAppSettingsColumn('logo_kemenag', 'logo_kemenag MEDIUMTEXT NULL');
+    await addAppSettingsColumn('logo_madrasah', 'logo_madrasah MEDIUMTEXT NULL');
+    await addAppSettingsColumn('favicon_data', 'favicon_data MEDIUMTEXT NULL');
+    await addAppSettingsColumn('logos_updated_at', "logos_updated_at VARCHAR(32) NOT NULL DEFAULT ''");
+    await addAppSettingsColumn('kakemenag_name', "kakemenag_name VARCHAR(120) NOT NULL DEFAULT ''");
+    await addAppSettingsColumn('kakemenag_nip', "kakemenag_nip VARCHAR(40) NOT NULL DEFAULT ''");
     const [roleColRows] = await pool.execute("SHOW COLUMNS FROM roles LIKE 'code'");
     const roleColType = String((roleColRows[0] && roleColRows[0].Type) || '');
     if (roleColType.includes('GURU_PIKET')) {

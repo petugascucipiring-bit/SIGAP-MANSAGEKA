@@ -57,6 +57,7 @@
   const state = {
     user: null,
     settings: {},
+    settingsTab: 'all',
     dbMode: 'preview',
     currentView: 'dashboard',
     classes: [],
@@ -115,6 +116,11 @@
       cases: [],
       positives: [],
       achievements: [],
+      recapClassId: '',
+      recapStudentId: '',
+      recapSemester: '',
+      recapSearch: '',
+      recapData: null,
     },
     master: {
       tab: 'students',
@@ -668,6 +674,121 @@
     };
   }
 
+  /**
+   * Cakupan cetak Rekapitulasi Riwayat Pembinaan Berjenjang Per Siswa:
+   * - ADMIN & KEPALA_MADRASAH: semua kelas.
+   * - WALI_KELAS: khusus kelas perwaliannya (homeroom_teacher_id === user.id).
+   * - GURU_BK: khusus kelas/jenjang tempat ia bertugas BK (assigned_class_ids).
+   * - GURU_MAPEL murni: tidak memiliki akses cetak rekap per siswa.
+   */
+  function getStudentCoachingRecapScope() {
+    if (!state.user) {
+      return {
+        allowed: false,
+        all: false,
+        classIds: new Set(),
+        homeroomClassIds: new Set(),
+        bkClassIds: new Set(),
+        classes: [],
+        label: '',
+        roleNote: '',
+      };
+    }
+    const roles = Array.isArray(state.user.roles) ? state.user.roles : [];
+    if (roles.includes('ADMIN') || roles.includes('KEPALA_MADRASAH')) {
+      return {
+        allowed: true,
+        all: true,
+        classIds: null,
+        homeroomClassIds: new Set(),
+        bkClassIds: new Set(),
+        classes: state.classes.slice(),
+        label: 'Seluruh kelas & jenjang madrasah',
+        roleNote: roles.includes('ADMIN') ? 'Administrator' : 'Kepala Madrasah',
+      };
+    }
+
+    const isWali = roles.includes('WALI_KELAS');
+    const isBk = roles.includes('GURU_BK');
+    if (!isWali && !isBk) {
+      return {
+        allowed: false,
+        all: false,
+        classIds: new Set(),
+        homeroomClassIds: new Set(),
+        bkClassIds: new Set(),
+        classes: [],
+        label: '',
+        roleNote: '',
+      };
+    }
+
+    const uid = Number(state.user.id);
+    const allowedIds = new Set();
+    const homeroomClassIds = new Set();
+    const bkClassIds = new Set();
+
+    if (isWali) {
+      state.classes.forEach(function (c) {
+        if (Number(c.homeroom_teacher_id) === uid) {
+          const cid = Number(c.id);
+          homeroomClassIds.add(cid);
+          allowedIds.add(cid);
+        }
+      });
+    }
+
+    if (isBk) {
+      const assignedIds = Array.isArray(state.user.assigned_class_ids)
+        ? state.user.assigned_class_ids.map((id) => Number(id)).filter((n) => Number.isInteger(n) && n > 0)
+        : [];
+      assignedIds.forEach(function (cid) {
+        bkClassIds.add(cid);
+        allowedIds.add(cid);
+      });
+    }
+
+    const allowedClasses = state.classes.filter((c) => allowedIds.has(Number(c.id)));
+    const classNames = allowedClasses.map((c) => c.name);
+    const gradeLevels = Array.from(
+      new Set(allowedClasses.map((c) => c.grade_level).filter(Boolean))
+    );
+    const roleNote =
+      isWali && isBk
+        ? 'Khusus Kelas Perwalian & Kelas/Jenjang Tugas BK'
+        : isWali
+        ? 'Khusus Kelas Perwalian Anda'
+        : 'Khusus Kelas / Jenjang Tugas BK Anda';
+
+    const label = classNames.length
+      ? classNames.length +
+        ' kelas (' +
+        classNames.join(', ') +
+        ')' +
+        (isBk && gradeLevels.length ? ' · Jenjang ' + gradeLevels.join(', ') : '')
+      : isWali && !isBk
+      ? 'Belum ada kelas perwalian yang ditetapkan pada akun Anda'
+      : 'Belum ada kelas/jenjang tugas BK yang ditetapkan pada akun Anda';
+
+    return {
+      allowed: true,
+      all: false,
+      classIds: allowedIds,
+      homeroomClassIds,
+      bkClassIds,
+      classes: allowedClasses,
+      label,
+      roleNote,
+    };
+  }
+
+  function canPrintStudentCoachingHistoryForClass(classId) {
+    const scope = getStudentCoachingRecapScope();
+    if (!scope.allowed) return false;
+    if (scope.all) return true;
+    return scope.classIds && scope.classIds.has(Number(classId));
+  }
+
   function getUserClassScopeInfo() {
     if (!state.user) {
       return {
@@ -992,6 +1113,7 @@
     const canInputGrades = !isAdmin && hasRole('GURU_MAPEL');
     const canViewSubjectGradeRecap = isAdmin || hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
     const isPureBkGrades = !isAdmin && hasRole('GURU_BK') && !hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
+    const canPrintStudentCoachingRecap = isAdmin || hasAnyRole(['WALI_KELAS', 'GURU_BK', 'KEPALA_MADRASAH']);
 
     const guideBtn = document.getElementById('btn-admin-guide');
     if (guideBtn) {
@@ -1037,6 +1159,11 @@
       if (li) li.classList.toggle('d-none', !canViewSubjectGradeRecap);
       btn.classList.toggle('d-none', !canViewSubjectGradeRecap);
     });
+    document.querySelectorAll('[data-user-view="coaching"][data-user-tab="student_recap"]').forEach(function (btn) {
+      const li = btn.closest('li');
+      if (li) li.classList.toggle('d-none', !canPrintStudentCoachingRecap);
+      btn.classList.toggle('d-none', !canPrintStudentCoachingRecap);
+    });
 
     const gradesNavLabel = isPureBkGrades ? 'Rekap Nilai' : 'Entry Nilai Mapel';
     document.querySelectorAll('[data-group-toggle="grades"]').forEach(function (btn) {
@@ -1074,6 +1201,12 @@
     state.grades.classId = '';
     state.grades.subjectId = '';
     state.grades.scheduleAccess = null;
+    state.coaching.tab = 'cases';
+    state.coaching.recapClassId = '';
+    state.coaching.recapStudentId = '';
+    state.coaching.recapSemester = '';
+    state.coaching.recapSearch = '';
+    state.coaching.recapData = null;
     const defaultWorkday = getDefaultWorkdayDate();
     state.journal.tab = isAdmin ? 'recap' : 'daily';
     state.journal.adminUserId = 'ALL';
@@ -1888,12 +2021,12 @@
       icon: 'bi-gear',
       title: 'Pengaturan Identitas Madrasah',
       summary:
-        'Mengonfigurasi nama madrasah, tahun ajaran aktif, semester aktif, kop surat resmi, serta logo madrasah dan logo Kementerian Agama.',
+        'Mengonfigurasi nama madrasah, tahun ajaran aktif, semester aktif, kop surat resmi, logo madrasah, logo Kementerian Agama, serta Favicon tab browser.',
       steps: [
         'Pilih menu Pengaturan pada navigasi utama Administrator.',
         'Perbarui nama madrasah, kota/alamat madrasah, nama Kepala Madrasah, serta tetapkan Tahun Ajaran dan Semester aktif (Ganjil / Genap).',
         'Sesuaikan baris teks Kop Surat resmi yang akan otomatis disematkan pada setiap dokumen pratinjau cetak dan ekspor.',
-        'Unggah Logo Madrasah dan Logo Kementerian Agama berformat gambar agar tampil konsisten di layar masuk, header aplikasi, dan kop surat resmi.',
+        'Unggah Favicon (ikon tab browser) serta Logo Madrasah dan Logo Kementerian Agama agar tampil konsisten di tab browser, layar masuk, header aplikasi, dan kop surat resmi.',
       ],
       rules:
         'Perubahan Tahun Ajaran dan Semester aktif langsung menjadi acuan bawaan pada modul Absensi, Entry Nilai Mapel, dan Rombongan Belajar.',
@@ -2376,6 +2509,7 @@
         cases: 'Pelanggaran & Eskalasi',
         positives: 'Catatan Positif',
         achievements: 'Prestasi (Wali Kelas)',
+        student_recap: 'Rekap Pembinaan Per Siswa',
       };
       return 'Pembinaan Berjenjang · ' + (cLabels[state.coaching.tab] || 'Pelanggaran & Eskalasi');
     }
@@ -2492,7 +2626,7 @@
         ? 'Rekapitulasi Jurnal Harian Guru & Kepala Madrasah'
         : getUserViewBreadcrumbTitle('journal'),
       master: 'Panel Administrasi · ' + (MASTER_TAB_LABELS[state.master.tab] || 'Siswa'),
-      settings: 'Pengaturan Aplikasi & Kop Dokumen',
+      settings: 'Pengaturan Aplikasi, Logo & Favicon',
       'admin-profile': 'Profil Administrator & Manajemen Akun Admin',
     };
     document.getElementById('topbar-title').textContent = titles[viewName] || 'SIGAP MANSAGEKA';
@@ -2613,7 +2747,7 @@
         '      <button type="button" class="dash-action-btn btn-admin-jump" data-mtab="users"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-people"></i></span><span>Kelola User GTK &amp; Reset Sandi</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
         '      <button type="button" class="dash-action-btn btn-admin-jump" data-mtab="classes"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-building"></i></span><span>Kelola Rombel Kurikulum Merdeka</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
         '      <button type="button" class="dash-action-btn btn-admin-jump" data-mtab="journal-categories"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-list-check"></i></span><span>Kelola Jenis Kegiatan Jurnal</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
-        '      <button type="button" class="dash-action-btn" id="btn-dash-settings"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-gear"></i></span><span>Pengaturan Aplikasi &amp; Logo Kop</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
+        '      <button type="button" class="dash-action-btn" id="btn-dash-settings"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-gear"></i></span><span>Pengaturan Aplikasi, Logo &amp; Favicon</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
         '      <button type="button" class="dash-action-btn" id="btn-dash-admin-profile"><span class="d-flex align-items-center gap-2"><span class="dash-action-icon"><i class="bi bi-person-badge"></i></span><span>Profil Administrator Independen</span></span><i class="bi bi-chevron-right small text-secondary"></i></button>' +
         '    </div>' +
         '    <div class="border-top pt-3 mt-3">' +
@@ -4896,8 +5030,170 @@
     );
   }
 
+  function buildStudentCoachingHistoryPrintHtml(report) {
+    const st = report.student || {};
+    const cls = report.classInfo || {};
+    const sum = report.summary || {};
+    const cases = Array.isArray(report.cases) ? report.cases : [];
+    const positives = Array.isArray(report.positives) ? report.positives : [];
+    const achievements = Array.isArray(report.achievements) ? report.achievements : [];
+    const semLabel =
+      report.semester === 'GANJIL'
+        ? 'Semester Ganjil'
+        : report.semester === 'GENAP'
+        ? 'Semester Genap'
+        : 'Semua Semester';
+    const yearLabel = (report.settings && report.settings.active_academic_year) || '2026/2027';
+    const escMap = {
+      TIDAK: 'Tetap di Tahap Berjalan',
+      WALI_KELAS: 'Dieskalasi ke Tahap 2 (Wali Kelas)',
+      GURU_BK: 'Dieskalasi ke Tahap 3 (Guru BK)',
+      KEPALA_MADRASAH: 'Dieskalasi ke Tahap 4 (Kepala Madrasah)',
+      SELESAI: 'Selesai / Tuntas',
+    };
+
+    const identityRows = [
+      ['Nama Peserta Didik', st.full_name || '-'],
+      ['NIS / NISN', (st.nis || '-') + (st.nisn ? ' / ' + st.nisn : '')],
+      ['Kelas / Jenjang', (st.class_name || cls.name || '-') + (cls.grade_level ? ' (Kelas ' + cls.grade_level + ')' : '')],
+      ['Jenis Kelamin', st.gender === 'P' ? 'Perempuan' : 'Laki-laki'],
+      ['Wali Kelas', cls.homeroom_teacher_name || '-'],
+      ['Orang Tua / Wali', (st.parent_name || '-') + (st.parent_phone ? ' (' + st.parent_phone + ')' : '')],
+      ['Periode Rekap', 'Tahun Ajaran ' + yearLabel + ' · ' + semLabel],
+    ];
+
+    const casesHtml = cases.length
+      ? cases
+          .map(function (c, idx) {
+            const decText =
+              c.final_decision && c.final_decision !== 'BELUM_ADA'
+                ? DECISION_LABELS[c.final_decision] || c.final_decision
+                : '-';
+            const mins = Array.isArray(c.minutes) ? c.minutes : [];
+            const minsTable = mins.length
+              ? '<table class="table table-bordered table-sm mb-2" style="font-size:10.5px;">' +
+                '  <thead><tr style="background:#f1f5f9;"><th style="width:18%;">No. BA &amp; Tanggal</th><th style="width:22%;">Tahap &amp; Petugas</th><th style="width:40%;">Uraian Pembinaan &amp; Tindak Lanjut</th><th style="width:20%;">Status / Eskalasi</th></tr></thead>' +
+                '  <tbody>' +
+                mins
+                  .map(function (m) {
+                    return (
+                      '<tr>' +
+                      '  <td class="font-mono">' + esc(m.document_number || '-') + '<br/>' + esc(m.action_date || '-') + '</td>' +
+                      '  <td><strong>' + esc(STAGE_LABELS[m.stage] || m.stage) + ' (Ke-' + esc(m.handling_sequence || 1) + ')</strong><br/>Petugas: ' + esc(m.handler_name || '-') + '<br/>Orang Tua: ' + (m.parent_present ? 'Hadir' : 'Tidak Hadir') + '</td>' +
+                      '  <td>' + esc(m.summary || '-') +
+                      (m.follow_up_plan ? '<br/><strong>Tindak Lanjut:</strong> ' + esc(m.follow_up_plan) : '') +
+                      (m.student_commitment ? '<br/><strong>Komitmen Siswa:</strong> ' + esc(m.student_commitment) : '') +
+                      '  </td>' +
+                      '  <td>' + esc(escMap[m.escalated_to] || m.escalated_to || '-') + '</td>' +
+                      '</tr>'
+                    );
+                  })
+                  .join('') +
+                '  </tbody></table>'
+              : '<div style="font-size:10.5px;color:#64748b;margin-bottom:8px;font-style:italic;">Belum ada Berita Acara penanganan tercatat untuk kasus ini.</div>';
+
+            return (
+              '<div style="margin-bottom:10px;">' +
+              '  <div style="font-size:11.5px;font-weight:700;">' +
+              (idx + 1) + '. [' + esc(c.occurred_on || '-') + '] Pelanggaran ' + esc(c.severity || '-') + ' — ' + esc(c.manual_criteria || '-') +
+              '  </div>' +
+              '  <div style="font-size:10.5px;color:#334155;margin-bottom:4px;">' +
+              '    Tahap Saat Ini: <strong>' + esc(STAGE_LABELS[c.current_stage] || c.current_stage) + '</strong> · ' +
+              '    Eskalasi (M/W/BK): <span class="font-mono">' + esc((c.mapel_count || 0) + '/3 · ' + (c.walikelas_count || 0) + '/3 · ' + (c.bk_count || 0) + '/3') + '</span> · ' +
+              '    Keputusan Akhir: <strong>' + esc(decText) + '</strong>' +
+              (c.description ? '<br/>Kronologi: ' + esc(c.description) : '') +
+              '  </div>' +
+              minsTable +
+              '</div>'
+            );
+          })
+          .join('')
+      : '<p style="font-size:11px;color:#475569;font-style:italic;">Tidak terdapat catatan kasus pelanggaran pada periode rekap ini.</p>';
+
+    const posHtml = positives.length
+      ? '<table class="table table-bordered table-sm" style="font-size:10.5px;">' +
+        '  <thead><tr style="background:#f1f5f9;"><th style="width:6%;">No</th><th style="width:15%;">Tanggal</th><th style="width:16%;">Aspek</th><th>Kriteria &amp; Uraian</th><th style="width:20%;">Pencatat</th></tr></thead>' +
+        '  <tbody>' +
+        positives
+          .map(function (p, i) {
+            return (
+              '<tr><td class="text-end">' + (i + 1) + '</td><td class="font-mono">' + esc(p.recorded_on || '-') + '</td><td>' + esc(p.aspect || '-') + '</td><td>' + esc(p.manual_criteria || '-') + (p.description ? ' — ' + esc(p.description) : '') + '</td><td>' + esc(p.recorder_name || '-') + '</td></tr>'
+            );
+          })
+          .join('') +
+        '  </tbody></table>'
+      : '<p style="font-size:11px;color:#475569;font-style:italic;">Belum ada catatan perilaku positif pada periode rekap ini.</p>';
+
+    const achHtml = achievements.length
+      ? '<table class="table table-bordered table-sm" style="font-size:10.5px;">' +
+        '  <thead><tr style="background:#f1f5f9;"><th style="width:6%;">No</th><th style="width:15%;">Tanggal</th><th style="width:16%;">Tingkat</th><th>Kejuaraan &amp; Capaian</th><th style="width:20%;">Wali Kelas</th></tr></thead>' +
+        '  <tbody>' +
+        achievements
+          .map(function (a, i) {
+            return (
+              '<tr><td class="text-end">' + (i + 1) + '</td><td class="font-mono">' + esc(a.achieved_on || '-') + '</td><td>' + esc(a.level || '-') + '</td><td>' + esc(a.title || '-') + ' — <strong>' + esc(a.rank_result || '-') + '</strong>' + (a.organizer ? ' (' + esc(a.organizer) + ')' : '') + '</td><td>' + esc(a.recorder_name || '-') + '</td></tr>'
+            );
+          })
+          .join('') +
+        '  </tbody></table>'
+      : '<p style="font-size:11px;color:#475569;font-style:italic;">Belum ada catatan prestasi siswa pada periode rekap ini.</p>';
+
+    return (
+      '<div class="text-center small text-secondary mb-3" style="font-size:11px;">' +
+      esc((report.settings && report.settings.school_name) || 'MAN 1 Gunungkidul') +
+      ' · Tahun Ajaran ' + esc(yearLabel) + ' · ' + esc(semLabel) +
+      '</div>' +
+      '<div style="font-size:11.5px;font-weight:700;margin-bottom:4px;">A. IDENTITAS PESERTA DIDIK</div>' +
+      '<table class="table table-bordered table-sm mb-3" style="font-size:11px;"><tbody>' +
+      identityRows
+        .map(function (pair) {
+          return '<tr><th style="width:28%;background:#f8fafc;">' + esc(pair[0]) + '</th><td>' + esc(pair[1]) + '</td></tr>';
+        })
+        .join('') +
+      '</tbody></table>' +
+      '<div style="font-size:11.5px;font-weight:700;margin-bottom:4px;">B. RINGKASAN PEMBINAAN BERJENJANG</div>' +
+      '<table class="table table-bordered table-sm mb-3 text-center" style="font-size:10.5px;">' +
+      '  <thead><tr style="background:#f1f5f9;"><th>Total Kasus Pelanggaran</th><th>Total Berita Acara</th><th>Catatan Positif</th><th>Prestasi Siswa</th></tr></thead>' +
+      '  <tbody><tr>' +
+      '    <td><strong>' + esc(sum.totalCases || 0) + ' kasus</strong><br/><span style="color:#475569;">Ringan: ' + esc(sum.severityRingan || 0) + ' · Sedang: ' + esc(sum.severitySedang || 0) + ' · Berat: ' + esc(sum.severityBerat || 0) + '</span></td>' +
+      '    <td><strong>' + esc(sum.totalMinutes || 0) + ' BA</strong><br/><span style="color:#475569;">Mapel: ' + esc(sum.stageMapelMinutes || 0) + ' · Wali: ' + esc(sum.stageWaliMinutes || 0) + ' · BK: ' + esc(sum.stageBkMinutes || 0) + ' · Kepmad: ' + esc(sum.stageKepmadMinutes || 0) + '</span></td>' +
+      '    <td><strong>' + esc(sum.totalPositives || 0) + '</strong> catatan</td>' +
+      '    <td><strong>' + esc(sum.totalAchievements || 0) + '</strong> prestasi</td>' +
+      '  </tr></tbody>' +
+      '</table>' +
+      '<div style="font-size:11.5px;font-weight:700;margin-bottom:6px;">C. RIWAYAT KASUS PELANGGARAN &amp; PENANGANAN BERJENJANG</div>' +
+      casesHtml +
+      '<div style="font-size:11.5px;font-weight:700;margin:10px 0 4px;">D. RIWAYAT CATATAN PERILAKU POSITIF</div>' +
+      posHtml +
+      '<div style="font-size:11.5px;font-weight:700;margin:10px 0 4px;">E. RIWAYAT PRESTASI PESERTA DIDIK</div>' +
+      achHtml
+    );
+  }
+
+  async function openStudentCoachingHistoryPrintPreview(studentId, semester) {
+    try {
+      const qs = semester ? '?semester=' + encodeURIComponent(semester) : '';
+      const res = await api.request('/coaching/student-history/' + Number(studentId) + qs);
+      if (!res || !res.report) {
+        showToast('Data riwayat pembinaan siswa tidak ditemukan.', 'warning');
+        return;
+      }
+      openPrintPreview(
+        'REKAPITULASI RIWAYAT PEMBINAAN BERJENJANG PESERTA DIDIK',
+        buildStudentCoachingHistoryPrintHtml(res.report),
+        { dualSignature: res.report.dualSignature }
+      );
+    } catch (err) {
+      showToast(err.message || 'Gagal memuat pratinjau cetak riwayat pembinaan siswa.', 'danger');
+    }
+  }
+
   async function renderCoaching(container) {
     const isAdmin = hasRole('ADMIN');
+    const recapScope = getStudentCoachingRecapScope();
+    if (state.coaching.tab === 'student_recap' && !recapScope.allowed) {
+      state.coaching.tab = 'cases';
+    }
     const tab = state.coaching.tab;
     const searchQ = (state.coaching.searchText || '').trim().toLowerCase();
     if (!isAdmin && !state.coaching.semester) {
@@ -5041,6 +5337,13 @@
                 })
                 .join('');
 
+              const canPrintHistory = canPrintStudentCoachingHistoryForClass(c.class_id);
+              const printHistoryBtn = canPrintHistory
+                ? '<button type="button" class="btn btn-sm btn-light border btn-print-student-history text-nowrap" data-sid="' +
+                  c.student_id +
+                  '" title="Cetak Rekapitulasi Riwayat Pembinaan Berjenjang Siswa Ini"><i class="bi bi-printer me-1"></i>Cetak Riwayat Siswa</button>'
+                : '';
+
               const canDeleteCurrent = canDeleteCoachingCase(c);
               const delCaseBtn = canDeleteCurrent
                 ? '<button type="button" class="btn btn-sm btn-outline-danger btn-del-case text-nowrap" data-id="' +
@@ -5064,6 +5367,7 @@
               const actionArea =
                 '<div class="d-flex flex-wrap align-items-center justify-content-end gap-2">' +
                 primaryAction +
+                printHistoryBtn +
                 delCaseBtn +
                 '</div>';
 
@@ -5117,6 +5421,9 @@
         '    </select>' +
         '  </div>' +
         '  <div class="d-flex flex-wrap gap-1">' +
+        (recapScope.allowed && !isAdmin
+          ? '<button type="button" class="btn btn-sm btn-outline-success" id="btn-jump-student-recap"><i class="bi bi-file-earmark-person me-1"></i>Rekap Per Siswa</button>'
+          : '') +
         '    <button type="button" class="btn btn-sm btn-light border btn-cc-exp" data-fmt="docx">Word</button>' +
         '    <button type="button" class="btn btn-sm btn-light border btn-cc-exp" data-fmt="xlsx">Excel</button>' +
         '    <button type="button" class="btn btn-sm btn-light border btn-cc-exp" data-fmt="pdf">PDF</button>' +
@@ -5192,7 +5499,7 @@
         '  </div>' +
         '  <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Tanggal</th><th>Siswa</th><th>Aspek</th><th>Kriteria Manual</th><th>Pencatat</th></tr></thead><tbody>' + pRows + '</tbody></table></div>' +
         '</div>';
-    } else {
+    } else if (tab === 'achievements') {
       const aQs = [];
       if (activeCoachingSem) aQs.push('semester=' + encodeURIComponent(activeCoachingSem));
       if (state.coaching.levelFilter) aQs.push('level=' + encodeURIComponent(state.coaching.levelFilter));
@@ -5263,21 +5570,241 @@
         '  </div>' +
         '  <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Tanggal</th><th>Siswa</th><th>Tingkat</th><th>Kejuaraan &amp; Capaian</th><th>Wali Kelas</th></tr></thead><tbody>' + aRows + '</tbody></table></div>' +
         '</div>';
+    } else if (tab === 'student_recap') {
+      const allowedClasses = recapScope.classes || [];
+      if (allowedClasses.length === 0) {
+        state.coaching.recapData = null;
+        bodyHtml =
+          '<div class="surface-card p-5 text-center">' +
+          '  <div class="mb-2 text-warning-emphasis fs-3"><i class="bi bi-exclamation-triangle"></i></div>' +
+          '  <h3 class="h6 fw-bold mb-1">Belum Ada Kelas Penugasan</h3>' +
+          '  <p class="small text-secondary mb-0">' + esc(recapScope.label || 'Hubungi Administrator untuk menetapkan kelas perwalian atau kelas/jenjang tugas BK Anda.') + '</p>' +
+          '</div>';
+      } else {
+        let selectedClassId = Number(state.coaching.recapClassId || 0);
+        if (!allowedClasses.some((c) => Number(c.id) === selectedClassId)) {
+          selectedClassId = Number(allowedClasses[0].id);
+          state.coaching.recapClassId = String(selectedClassId);
+        }
+
+        const classStudents = state.students
+          .filter((st) => Number(st.class_id) === selectedClassId && st.status === 'AKTIF')
+          .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || '')));
+
+        let selectedStudentId = Number(state.coaching.recapStudentId || 0);
+        if (!classStudents.some((st) => Number(st.id) === selectedStudentId)) {
+          selectedStudentId = classStudents.length ? Number(classStudents[0].id) : 0;
+          state.coaching.recapStudentId = selectedStudentId ? String(selectedStudentId) : '';
+        }
+
+        const recapSem = state.coaching.recapSemester || '';
+        let report = null;
+        if (selectedStudentId) {
+          const hQs = recapSem ? '?semester=' + encodeURIComponent(recapSem) : '';
+          const hRes = await api.request('/coaching/student-history/' + selectedStudentId + hQs);
+          report = hRes.report || null;
+        }
+        state.coaching.recapData = report;
+
+        const classOptionsHtml = allowedClasses
+          .map(function (c) {
+            return (
+              '<option value="' +
+              c.id +
+              '"' +
+              (Number(c.id) === selectedClassId ? ' selected' : '') +
+              '>' +
+              esc(c.name) +
+              (c.grade_level ? ' (Kelas ' + esc(c.grade_level) + ')' : '') +
+              '</option>'
+            );
+          })
+          .join('');
+
+        const studentOptionsHtml = classStudents.length
+          ? classStudents
+              .map(function (st) {
+                return (
+                  '<option value="' +
+                  st.id +
+                  '"' +
+                  (Number(st.id) === selectedStudentId ? ' selected' : '') +
+                  '>' +
+                  esc(st.full_name) +
+                  ' (NIS ' +
+                  esc(st.nis) +
+                  ')</option>'
+                );
+              })
+              .join('')
+          : '<option value="">Tidak ada siswa aktif di kelas ini</option>';
+
+        let reportContentHtml = '';
+        if (!report) {
+          reportContentHtml =
+            '<div class="surface-card p-5 text-center text-secondary small">Belum ada siswa aktif pada kelas terpilih.</div>';
+        } else {
+          const st = report.student || {};
+          const cls = report.classInfo || {};
+          const sum = report.summary || {};
+          const cases = report.cases || [];
+          const positives = report.positives || [];
+          const achievements = report.achievements || [];
+
+          const caseDetailCards = cases.length
+            ? cases
+                .map(function (c, idx) {
+                  const sevCls =
+                    c.severity === 'BERAT'
+                      ? 'text-danger fw-semibold'
+                      : c.severity === 'SEDANG'
+                      ? 'text-warning-emphasis fw-semibold'
+                      : 'text-primary fw-semibold';
+                  const mins = Array.isArray(c.minutes) ? c.minutes : [];
+                  const minsHtml = mins.length
+                    ? '<div class="table-responsive mt-2"><table class="table table-sm table-bordered mb-0 small">' +
+                      '<thead class="table-light"><tr><th>No. BA &amp; Tanggal</th><th>Tahap &amp; Petugas</th><th>Uraian Pembinaan &amp; Tindak Lanjut</th><th>Kehadiran Ortu</th><th>Status</th></tr></thead>' +
+                      '<tbody>' +
+                      mins
+                        .map(function (m) {
+                          return (
+                            '<tr>' +
+                            '<td class="font-mono text-nowrap">' + esc(m.document_number || '-') + '<div class="text-secondary">' + esc(m.action_date || '-') + '</div></td>' +
+                            '<td><div class="fw-semibold">' + esc(STAGE_LABELS[m.stage] || m.stage) + ' (Ke-' + esc(m.handling_sequence || 1) + ')</div><div class="text-secondary">' + esc(m.handler_name || '-') + '</div></td>' +
+                            '<td>' + esc(m.summary || '-') +
+                            (m.follow_up_plan ? '<div class="text-secondary mt-1"><strong>Tindak Lanjut:</strong> ' + esc(m.follow_up_plan) + '</div>' : '') +
+                            (m.student_commitment ? '<div class="text-secondary"><strong>Komitmen:</strong> ' + esc(m.student_commitment) + '</div>' : '') +
+                            '</td>' +
+                            '<td class="text-nowrap">' + (m.parent_present ? '<span class="text-success fw-semibold">Hadir</span>' : '<span class="text-secondary">Tidak Hadir</span>') + '</td>' +
+                            '<td>' + esc(m.escalated_to || '-') + '</td>' +
+                            '</tr>'
+                          );
+                        })
+                        .join('') +
+                      '</tbody></table></div>'
+                    : '<div class="small text-secondary fst-italic mt-2">Belum ada Berita Acara penanganan tercatat untuk kasus ini.</div>';
+
+                  return (
+                    '<div class="border rounded p-3 mb-2 bg-white">' +
+                    '  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">' +
+                    '    <div>' +
+                    '      <div class="small text-secondary"><span class="' + sevCls + '">Pelanggaran ' + esc(c.severity) + '</span> · <span class="font-mono">' + esc(c.occurred_on || '-') + '</span> · <strong>' + esc(STAGE_LABELS[c.current_stage] || c.current_stage) + '</strong></div>' +
+                    '      <div class="fw-semibold mt-1">' + (idx + 1) + '. ' + esc(c.manual_criteria || '-') + '</div>' +
+                    (c.description ? '<div class="small text-secondary">' + esc(c.description) + '</div>' : '') +
+                    '    </div>' +
+                    '    <div class="small text-end font-mono text-secondary">' +
+                    '      Eskalasi (M/W/BK): ' + esc((c.mapel_count || 0) + '/3 · ' + (c.walikelas_count || 0) + '/3 · ' + (c.bk_count || 0) + '/3') +
+                    (c.final_decision && c.final_decision !== 'BELUM_ADA'
+                      ? '<div class="text-success fw-semibold font-sans">Keputusan: ' + esc(DECISION_LABELS[c.final_decision] || c.final_decision) + '</div>'
+                      : '') +
+                    '    </div>' +
+                    '  </div>' +
+                    minsHtml +
+                    '</div>'
+                  );
+                })
+                .join('')
+            : '<div class="text-secondary small fst-italic py-2">Tidak terdapat catatan kasus pelanggaran pada periode rekap ini.</div>';
+
+          const posListHtml = positives.length
+            ? '<div class="table-responsive"><table class="table table-sigap mb-0"><thead><tr><th>Tanggal</th><th>Aspek</th><th>Kriteria &amp; Uraian</th><th>Pencatat</th></tr></thead><tbody>' +
+              positives
+                .map(
+                  (p) =>
+                    '<tr><td class="font-mono text-nowrap">' + esc(p.recorded_on) + '</td><td class="fw-medium text-success">' + esc(p.aspect) + '</td><td>' + esc(p.manual_criteria) + (p.description ? '<div class="small text-secondary">' + esc(p.description) + '</div>' : '') + '</td><td class="small text-secondary">' + esc(p.recorder_name) + '</td></tr>'
+                )
+                .join('') +
+              '</tbody></table></div>'
+            : '<div class="text-secondary small fst-italic py-2">Belum ada catatan perilaku positif pada periode rekap ini.</div>';
+
+          const achListHtml = achievements.length
+            ? '<div class="table-responsive"><table class="table table-sigap mb-0"><thead><tr><th>Tanggal</th><th>Tingkat</th><th>Kejuaraan &amp; Capaian</th><th>Wali Kelas</th></tr></thead><tbody>' +
+              achievements
+                .map(
+                  (a) =>
+                    '<tr><td class="font-mono text-nowrap">' + esc(a.achieved_on) + '</td><td class="fw-medium text-primary">' + esc(a.level) + '</td><td>' + esc(a.title) + ' — <strong>' + esc(a.rank_result) + '</strong>' + (a.organizer ? '<div class="small text-secondary">' + esc(a.organizer) + '</div>' : '') + '</td><td class="small text-secondary">' + esc(a.recorder_name) + '</td></tr>'
+                )
+                .join('') +
+              '</tbody></table></div>'
+            : '<div class="text-secondary small fst-italic py-2">Belum ada catatan prestasi siswa pada periode rekap ini.</div>';
+
+          reportContentHtml =
+            '<div class="surface-card p-3 p-md-4 mb-3">' +
+            '  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">' +
+            '    <div>' +
+            '      <div class="small text-secondary">Identitas Peserta Didik</div>' +
+            '      <h3 class="h5 fw-bold mb-1">' + esc(st.full_name) + '</h3>' +
+            '      <div class="small text-secondary">NIS <span class="font-mono fw-semibold text-slate-900">' + esc(st.nis) + '</span> · Kelas <strong>' + esc(st.class_name) + '</strong> · Wali Kelas: ' + esc(cls.homeroom_teacher_name || '-') + '</div>' +
+            '      <div class="small text-secondary">Orang Tua/Wali: ' + esc(st.parent_name || '-') + (st.parent_phone ? ' (' + esc(st.parent_phone) + ')' : '') + '</div>' +
+            '    </div>' +
+            '    <div class="d-flex flex-wrap gap-1">' +
+            '      <button type="button" class="btn btn-sm btn-emerald" id="btn-sr-print"><i class="bi bi-printer me-1"></i>Pratinjau &amp; Cetak</button>' +
+            '      <button type="button" class="btn btn-sm btn-light border btn-sr-exp" data-fmt="pdf"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</button>' +
+            '      <button type="button" class="btn btn-sm btn-light border btn-sr-exp" data-fmt="docx"><i class="bi bi-file-earmark-word me-1"></i>Word</button>' +
+            '      <button type="button" class="btn btn-sm btn-light border btn-sr-exp" data-fmt="xlsx"><i class="bi bi-file-earmark-excel me-1"></i>Excel</button>' +
+            '    </div>' +
+            '  </div>' +
+            '  <div class="row g-2">' +
+            '    <div class="col-6 col-md-3"><div class="surface-muted p-2 px-3"><div class="kpi-label">Kasus Pelanggaran</div><div class="fw-bold fs-5 font-mono">' + esc(sum.totalCases || 0) + '</div><div class="small text-secondary">Aktif: ' + esc(sum.activeCases || 0) + ' · Tuntas: ' + esc(sum.resolvedCases || 0) + '</div></div></div>' +
+            '    <div class="col-6 col-md-3"><div class="surface-muted p-2 px-3"><div class="kpi-label">Berita Acara</div><div class="fw-bold fs-5 font-mono">' + esc(sum.totalMinutes || 0) + '</div><div class="small text-secondary">M:' + esc(sum.stageMapelMinutes || 0) + ' · W:' + esc(sum.stageWaliMinutes || 0) + ' · BK:' + esc(sum.stageBkMinutes || 0) + ' · KM:' + esc(sum.stageKepmadMinutes || 0) + '</div></div></div>' +
+            '    <div class="col-6 col-md-3"><div class="surface-muted p-2 px-3"><div class="kpi-label">Catatan Positif</div><div class="fw-bold fs-5 font-mono text-success">' + esc(sum.totalPositives || 0) + '</div><div class="small text-secondary">Perilaku baik tercatat</div></div></div>' +
+            '    <div class="col-6 col-md-3"><div class="surface-muted p-2 px-3"><div class="kpi-label">Prestasi Siswa</div><div class="fw-bold fs-5 font-mono text-primary">' + esc(sum.totalAchievements || 0) + '</div><div class="small text-secondary">Capaian kejuaraan</div></div></div>' +
+            '  </div>' +
+            '</div>' +
+            '<div class="surface-card p-3 p-md-4 mb-3">' +
+            '  <h4 class="h6 fw-bold mb-2"><i class="bi bi-diagram-3 me-2 text-success"></i>Riwayat Kasus Pelanggaran &amp; Penanganan Berjenjang (' + esc(cases.length) + ')</h4>' +
+            caseDetailCards +
+            '</div>' +
+            '<div class="row g-3">' +
+            '  <div class="col-lg-6"><div class="surface-card p-3 p-md-4 h-100"><h4 class="h6 fw-bold mb-2"><i class="bi bi-hand-thumbs-up me-2 text-success"></i>Catatan Perilaku Positif (' + esc(positives.length) + ')</h4>' + posListHtml + '</div></div>' +
+            '  <div class="col-lg-6"><div class="surface-card p-3 p-md-4 h-100"><h4 class="h6 fw-bold mb-2"><i class="bi bi-trophy me-2 text-primary"></i>Prestasi Peserta Didik (' + esc(achievements.length) + ')</h4>' + achListHtml + '</div></div>' +
+            '</div>';
+        }
+
+        bodyHtml =
+          '<div class="surface-card p-3 mb-3">' +
+          '  <div class="row g-2 align-items-end">' +
+          '    <div class="col-12 col-sm-6 col-md-3">' +
+          '      <label class="form-label small fw-semibold mb-1" for="sr-semester">Periode Semester</label>' +
+          '      <select id="sr-semester" class="form-select form-select-sm">' +
+          '        <option value=""' + (!recapSem ? ' selected' : '') + '>Semua Semester</option>' +
+          '        <option value="GANJIL"' + (recapSem === 'GANJIL' ? ' selected' : '') + '>Semester Ganjil</option>' +
+          '        <option value="GENAP"' + (recapSem === 'GENAP' ? ' selected' : '') + '>Semester Genap</option>' +
+          '      </select>' +
+          '    </div>' +
+          '    <div class="col-12 col-sm-6 col-md-4">' +
+          '      <label class="form-label small fw-semibold mb-1" for="sr-class">Kelas (' + esc(recapScope.roleNote) + ')</label>' +
+          '      <select id="sr-class" class="form-select form-select-sm">' + classOptionsHtml + '</select>' +
+          '    </div>' +
+          '    <div class="col-12 col-md-5">' +
+          '      <label class="form-label small fw-semibold mb-1" for="sr-student">Pilih Peserta Didik</label>' +
+          '      <select id="sr-student" class="form-select form-select-sm">' + studentOptionsHtml + '</select>' +
+          '    </div>' +
+          '  </div>' +
+          '</div>' +
+          reportContentHtml;
+      }
     }
 
     const scopeInfo = getCoachingScopeInfo();
     const coachingScopeBanner = !isAdmin
-      ? '<div class="surface-muted px-3 py-2 mb-3 small d-flex flex-wrap align-items-center justify-content-between gap-2">' +
-        '  <div><i class="bi bi-shield-check text-success me-1"></i><strong>Cakupan Daftar Pembinaan:</strong> ' +
-        esc(scopeInfo.label) +
-        (tab === 'cases' || tab === 'positives'
-          ? ' <span class="text-secondary">· Pencatatan Pelanggaran &amp; Catatan Positif terbuka untuk seluruh siswa.</span>'
-          : '') +
-        '</div>' +
-        (!scopeInfo.all && scopeInfo.classIds && scopeInfo.classIds.size === 0
-          ? '<span class="text-warning-emphasis fw-medium">Hubungi Administrator untuk penetapan kelas/jenjang penugasan Anda.</span>'
-          : '') +
-        '</div>'
+      ? tab === 'student_recap'
+        ? '<div class="surface-muted px-3 py-2 mb-3 small d-flex flex-wrap align-items-center justify-content-between gap-2">' +
+          '  <div><i class="bi bi-file-earmark-person text-success me-1"></i><strong>Cakupan Cetak Rekap Pembinaan Per Siswa (' + esc(recapScope.roleNote) + '):</strong> ' +
+          esc(recapScope.label) +
+          '</div>' +
+          '</div>'
+        : '<div class="surface-muted px-3 py-2 mb-3 small d-flex flex-wrap align-items-center justify-content-between gap-2">' +
+          '  <div><i class="bi bi-shield-check text-success me-1"></i><strong>Cakupan Daftar Pembinaan:</strong> ' +
+          esc(scopeInfo.label) +
+          (tab === 'cases' || tab === 'positives'
+            ? ' <span class="text-secondary">· Pencatatan Pelanggaran &amp; Catatan Positif terbuka untuk seluruh siswa.</span>'
+            : '') +
+          '</div>' +
+          (!scopeInfo.all && scopeInfo.classIds && scopeInfo.classIds.size === 0
+            ? '<span class="text-warning-emphasis fw-medium">Hubungi Administrator untuk penetapan kelas/jenjang penugasan Anda.</span>'
+            : '') +
+          '</div>'
       : '';
 
     const adminCoachingTabBar = isAdmin
@@ -5286,6 +5813,7 @@
         '    <button type="button" class="segmented-btn ' + (tab === 'cases' ? 'active' : '') + '" data-ctab="cases">Pelanggaran &amp; Eskalasi 4 Tahap</button>' +
         '    <button type="button" class="segmented-btn ' + (tab === 'positives' ? 'active' : '') + '" data-ctab="positives">Catatan Positif</button>' +
         '    <button type="button" class="segmented-btn ' + (tab === 'achievements' ? 'active' : '') + '" data-ctab="achievements">Prestasi (Wali Kelas)</button>' +
+        '    <button type="button" class="segmented-btn ' + (tab === 'student_recap' ? 'active' : '') + '" data-ctab="student_recap">Rekap Per Siswa</button>' +
         '  </div>' +
         '</div>'
       : '';
@@ -5379,6 +5907,14 @@
     }
 
     if (tab === 'cases') {
+      const jumpRecapBtn = document.getElementById('btn-jump-student-recap');
+      if (jumpRecapBtn) {
+        jumpRecapBtn.addEventListener('click', function () {
+          state.coaching.tab = 'student_recap';
+          document.getElementById('topbar-title').textContent = getUserViewBreadcrumbTitle('coaching');
+          renderCoaching(container);
+        });
+      }
       document.getElementById('cc-stage').addEventListener('change', function (e) {
         state.coaching.stageFilter = e.target.value;
         renderCoaching(container);
@@ -5389,6 +5925,12 @@
       });
       const addViolBtn = document.getElementById('btn-add-violation');
       if (addViolBtn) addViolBtn.addEventListener('click', openNewViolationModal);
+      container.querySelectorAll('.btn-print-student-history').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const sid = Number(btn.getAttribute('data-sid'));
+          if (sid) openStudentCoachingHistoryPrintPreview(sid, activeCoachingSem);
+        });
+      });
       container.querySelectorAll('.btn-open-handle').forEach(function (btn) {
         btn.addEventListener('click', function () {
           const cid = Number(btn.getAttribute('data-id'));
@@ -5439,13 +5981,72 @@
       });
       const addPosBtn = document.getElementById('btn-add-positive');
       if (addPosBtn) addPosBtn.addEventListener('click', openPositiveModal);
-    } else {
+    } else if (tab === 'achievements') {
       document.getElementById('ach-level-filter').addEventListener('change', function (e) {
         state.coaching.levelFilter = e.target.value;
         renderCoaching(container);
       });
       const achBtn = document.getElementById('btn-add-achievement');
       if (achBtn) achBtn.addEventListener('click', openAchievementModal);
+    } else if (tab === 'student_recap') {
+      const srSem = document.getElementById('sr-semester');
+      if (srSem) {
+        srSem.addEventListener('change', function (e) {
+          state.coaching.recapSemester = e.target.value;
+          renderCoaching(container);
+        });
+      }
+      const srCls = document.getElementById('sr-class');
+      if (srCls) {
+        srCls.addEventListener('change', function (e) {
+          state.coaching.recapClassId = e.target.value;
+          state.coaching.recapStudentId = '';
+          renderCoaching(container);
+        });
+      }
+      const srSt = document.getElementById('sr-student');
+      if (srSt) {
+        srSt.addEventListener('change', function (e) {
+          state.coaching.recapStudentId = e.target.value;
+          renderCoaching(container);
+        });
+      }
+      const srPrintBtn = document.getElementById('btn-sr-print');
+      if (srPrintBtn) {
+        srPrintBtn.addEventListener('click', function () {
+          if (!state.coaching.recapData) {
+            showToast('Pilih siswa terlebih dahulu untuk mencetak rekapitulasi.', 'warning');
+            return;
+          }
+          openPrintPreview(
+            'REKAPITULASI RIWAYAT PEMBINAAN BERJENJANG PESERTA DIDIK',
+            buildStudentCoachingHistoryPrintHtml(state.coaching.recapData),
+            { dualSignature: state.coaching.recapData.dualSignature }
+          );
+        });
+      }
+      container.querySelectorAll('.btn-sr-exp').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const rpt = state.coaching.recapData;
+          if (!rpt || !rpt.student || !rpt.student.id) {
+            showToast('Pilih siswa terlebih dahulu untuk mengunduh rekapitulasi.', 'warning');
+            return;
+          }
+          const fmt = btn.getAttribute('data-fmt');
+          const semQs = state.coaching.recapSemester
+            ? '?semester=' + encodeURIComponent(state.coaching.recapSemester)
+            : '';
+          const safeName = String(rpt.student.full_name || 'siswa')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 40);
+          downloadWithAuth(
+            '/coaching/student-history/' + rpt.student.id + '/export/' + fmt + semQs,
+            'rekap-pembinaan-' + (rpt.student.nis || rpt.student.id) + '-' + (safeName || 'siswa') + '.' + fmt
+          );
+        });
+      });
     }
   }
 
@@ -8195,7 +8796,7 @@
   }
 
   // ===========================================================================
-  // VIEW 5B: PENGATURAN APLIKASI & LOGO KOP (KHUSUS ADMINISTRATOR)
+  // VIEW 5B: PENGATURAN APLIKASI, LOGO KOP & FAVICON (KHUSUS ADMINISTRATOR)
   // ===========================================================================
   async function renderSettings(container) {
     if (!hasRole('ADMIN')) {
@@ -8204,7 +8805,20 @@
       return;
     }
 
-    const s = state.settings;
+    try {
+      const freshRes = await api.request('/settings');
+      if (freshRes && freshRes.settings) {
+        state.settings = freshRes.settings;
+        applyBrandLogos();
+      }
+    } catch (_) {
+      // Gunakan state.settings terakhir jika gagal memuat ulang
+    }
+
+    const activeTab = ['all', 'general', 'favicon', 'logos'].includes(state.settingsTab)
+      ? state.settingsTab
+      : 'all';
+    const s = state.settings || {};
     const kemenagPreviewHtml = s.has_logo_kemenag && s.logo_kemenag_url
       ? '<img src="' + esc(s.logo_kemenag_url) + '" alt="Logo Kemenag" style="width:72px;height:72px;object-fit:contain;" referrerpolicy="no-referrer"/>'
       : '<span class="small text-secondary text-center">Belum ada logo Kemenag</span>';
@@ -8212,77 +8826,128 @@
       ? '<img src="' + esc(s.logo_madrasah_url) + '" alt="Logo Madrasah" style="width:72px;height:72px;object-fit:contain;" referrerpolicy="no-referrer"/>'
       : '<img src="/assets/images/mansageka_emblem_1796887533532.jpg" alt="Logo Default Madrasah" style="width:72px;height:72px;object-fit:contain;" referrerpolicy="no-referrer"/>';
     const faviconPreviewSrc = getFaviconSrc();
-    const faviconPreviewHtml =
-      '<img src="' + esc(faviconPreviewSrc) + '" alt="Favicon Aplikasi" style="width:48px;height:48px;object-fit:contain;" referrerpolicy="no-referrer"/>';
-
     const academicYearOptionsHtml = buildAcademicYearOptionsHtml(s.active_academic_year || '2026/2027');
 
-    container.innerHTML =
-      '<div class="row g-3">' +
-      '  <div class="col-lg-7"><div class="surface-card p-4 h-100">' +
-      '    <h3 class="h6 fw-bold mb-3">Pengaturan Aplikasi &amp; Kop Dokumen</h3>' +
-      '    <form id="form-settings">' +
-      '      <div class="row g-3 mb-3">' +
-      '        <div class="col-md-6"><label class="form-label small fw-semibold">Nama Madrasah</label><input type="text" id="set-school" class="form-control form-control-sm" value="' + esc(s.school_name || 'MAN 1 Gunungkidul') + '" required/></div>' +
-      '        <div class="col-md-3"><label class="form-label small fw-semibold">Tahun Ajaran Aktif</label><select id="set-year" class="form-select form-select-sm font-mono" required>' + academicYearOptionsHtml + '</select></div>' +
-      '        <div class="col-md-3"><label class="form-label small fw-semibold">Semester Aktif</label><select id="set-sem" class="form-select form-select-sm"><option value="GANJIL"' + (s.active_semester === 'GANJIL' ? ' selected' : '') + '>GANJIL</option><option value="GENAP"' + (s.active_semester === 'GENAP' ? ' selected' : '') + '>GENAP</option></select></div>' +
-      '      </div>' +
-      '      <div class="mb-3"><label class="form-label small fw-semibold">Alamat Madrasah (Kop Surat)</label><input type="text" id="set-addr" class="form-control form-control-sm" placeholder="Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813" value="' + esc(s.school_address || 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813') + '"/></div>' +
-      '      <div class="row g-3 mb-3">' +
-      '        <div class="col-md-6"><label class="form-label small fw-semibold">Nama Kepala Madrasah</label><input type="text" id="set-hm-name" class="form-control form-control-sm" value="' + esc(s.headmaster_name || '') + '"/></div>' +
-      '        <div class="col-md-6"><label class="form-label small fw-semibold">NIP Kepala Madrasah</label><input type="text" id="set-hm-nip" class="form-control form-control-sm font-mono" value="' + esc(s.headmaster_nip || '') + '"/></div>' +
-      '      </div>' +
-      '      <div class="row g-3 mb-3">' +
-      '        <div class="col-md-6"><label class="form-label small fw-semibold">Nama Kepala Kantor Kemenag (Atasan Kepala Madrasah)</label><input type="text" id="set-kemenag-name" class="form-control form-control-sm" placeholder="Untuk tanda tangan rekap jurnal Kepala Madrasah" value="' + esc(s.kakemenag_name || '') + '"/></div>' +
-      '        <div class="col-md-6"><label class="form-label small fw-semibold">NIP Kepala Kantor Kemenag</label><input type="text" id="set-kemenag-nip" class="form-control form-control-sm font-mono" value="' + esc(s.kakemenag_nip || '') + '"/></div>' +
-      '      </div>' +
-      '      <div class="row g-2 mb-3">' +
-      '        <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot Tugas (%)</label><input type="number" id="set-wt" class="form-control form-control-sm font-mono" value="' + esc(s.weight_tugas ?? 30) + '"/></div>' +
-      '        <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot UH (%)</label><input type="number" id="set-wu" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uh ?? 30) + '"/></div>' +
-      '        <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot UTS (%)</label><input type="number" id="set-wts" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uts ?? 20) + '"/></div>' +
-      '        <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot UAS (%)</label><input type="number" id="set-was" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uas ?? 20) + '"/></div>' +
-      '      </div>' +
-      '      <button type="submit" class="btn btn-sm btn-emerald">Simpan Pengaturan Umum</button>' +
-      '    </form>' +
-      '  </div></div>' +
-      '  <div class="col-lg-5"><div class="surface-card p-4 h-100">' +
-      '    <h3 class="h6 fw-bold mb-1">Pengaturan Logo &amp; Favicon Aplikasi</h3>' +
-      '    <p class="small text-secondary mb-3">Logo Kemenag &amp; Madrasah (PNG/JPG maks. 2 MB) tampil pada Kop Surat, Word (.docx), PDF, dan portal. Favicon (PNG/ICO/JPG maks. 1 MB) tampil sebagai ikon tab browser.</p>' +
-      '    <form id="form-logos">' +
-      '      <div class="mb-3 pb-3 border-bottom">' +
-      '        <div class="d-flex justify-content-between align-items-center mb-2">' +
-      '          <label for="set-logo-kemenag" class="form-label small fw-semibold mb-0">1. Logo Kemenag (Kiri Kop Surat)</label>' +
-      (s.has_logo_kemenag ? '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-logo" data-type="kemenag">Hapus</button>' : '') +
-      '        </div>' +
-      '        <div class="d-flex align-items-center gap-3">' +
-      '          <div class="border rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0" style="width:84px;height:84px;padding:4px;">' + kemenagPreviewHtml + '</div>' +
-      '          <div class="flex-grow-1"><input type="file" id="set-logo-kemenag" accept="image/png,image/jpeg" class="form-control form-control-sm" /><div class="form-text">Kosongkan jika tidak mengubah Logo Kemenag.</div></div>' +
-      '        </div>' +
-      '      </div>' +
-      '      <div class="mb-3 pb-3 border-bottom">' +
-      '        <div class="d-flex justify-content-between align-items-center mb-2">' +
-      '          <label for="set-logo-madrasah" class="form-label small fw-semibold mb-0">2. Logo Madrasah (Kanan Kop &amp; Portal)</label>' +
-      (s.has_logo_madrasah ? '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-logo" data-type="madrasah">Reset Default</button>' : '') +
-      '        </div>' +
-      '        <div class="d-flex align-items-center gap-3">' +
-      '          <div class="border rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0" style="width:84px;height:84px;padding:4px;">' + madrasahPreviewHtml + '</div>' +
-      '          <div class="flex-grow-1"><input type="file" id="set-logo-madrasah" accept="image/png,image/jpeg" class="form-control form-control-sm" /><div class="form-text">Kosongkan jika tidak mengubah Logo Madrasah.</div></div>' +
-      '        </div>' +
-      '      </div>' +
-      '      <div class="mb-3">' +
-      '        <div class="d-flex justify-content-between align-items-center mb-2">' +
-      '          <label for="set-favicon" class="form-label small fw-semibold mb-0">3. Favicon (Ikon Tab Browser)</label>' +
-      (s.has_favicon ? '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-logo" data-type="favicon">Reset Default</button>' : '') +
-      '        </div>' +
-      '        <div class="d-flex align-items-center gap-3">' +
-      '          <div class="border rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0" style="width:84px;height:84px;padding:4px;">' + faviconPreviewHtml + '</div>' +
-      '          <div class="flex-grow-1"><input type="file" id="set-favicon" accept=".ico,image/x-icon,image/vnd.microsoft.icon,image/png,image/jpeg" class="form-control form-control-sm" /><div class="form-text">' + (s.has_favicon ? 'Menggunakan Favicon kustom.' : 'Menggunakan bawaan (Logo Madrasah).') + ' Format PNG, ICO, atau JPG (maks. 1 MB).</div></div>' +
-      '        </div>' +
-      '      </div>' +
-      '      <button type="submit" class="btn btn-sm btn-emerald w-100"><i class="bi bi-image me-1"></i>Unggah &amp; Simpan Logo / Favicon</button>' +
-      '    </form>' +
-      '  </div></div>' +
+    const generalCardHtml =
+      '<div class="surface-card p-4 h-100">' +
+      '  <h3 class="h6 fw-bold mb-3"><i class="bi bi-sliders me-2 text-success"></i>Pengaturan Aplikasi &amp; Kop Dokumen</h3>' +
+      '  <form id="form-settings">' +
+      '    <div class="row g-3 mb-3">' +
+      '      <div class="col-md-6"><label class="form-label small fw-semibold">Nama Madrasah</label><input type="text" id="set-school" class="form-control form-control-sm" value="' + esc(s.school_name || 'MAN 1 Gunungkidul') + '" required/></div>' +
+      '      <div class="col-md-3"><label class="form-label small fw-semibold">Tahun Ajaran Aktif</label><select id="set-year" class="form-select form-select-sm font-mono" required>' + academicYearOptionsHtml + '</select></div>' +
+      '      <div class="col-md-3"><label class="form-label small fw-semibold">Semester Aktif</label><select id="set-sem" class="form-select form-select-sm"><option value="GANJIL"' + (s.active_semester === 'GANJIL' ? ' selected' : '') + '>GANJIL</option><option value="GENAP"' + (s.active_semester === 'GENAP' ? ' selected' : '') + '>GENAP</option></select></div>' +
+      '    </div>' +
+      '    <div class="mb-3"><label class="form-label small fw-semibold">Alamat Madrasah (Kop Surat)</label><input type="text" id="set-addr" class="form-control form-control-sm" placeholder="Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813" value="' + esc(s.school_address || 'Jl. Sunan Ampel 68 Trimulyo II Kepek Wonosari Gunungkidul DIY 55813') + '"/></div>' +
+      '    <div class="row g-3 mb-3">' +
+      '      <div class="col-md-6"><label class="form-label small fw-semibold">Nama Kepala Madrasah</label><input type="text" id="set-hm-name" class="form-control form-control-sm" value="' + esc(s.headmaster_name || '') + '"/></div>' +
+      '      <div class="col-md-6"><label class="form-label small fw-semibold">NIP Kepala Madrasah</label><input type="text" id="set-hm-nip" class="form-control form-control-sm font-mono" value="' + esc(s.headmaster_nip || '') + '"/></div>' +
+      '    </div>' +
+      '    <div class="row g-3 mb-3">' +
+      '      <div class="col-md-6"><label class="form-label small fw-semibold">Nama Kepala Kantor Kemenag (Atasan Kepala Madrasah)</label><input type="text" id="set-kemenag-name" class="form-control form-control-sm" placeholder="Untuk tanda tangan rekap jurnal Kepala Madrasah" value="' + esc(s.kakemenag_name || '') + '"/></div>' +
+      '      <div class="col-md-6"><label class="form-label small fw-semibold">NIP Kepala Kantor Kemenag</label><input type="text" id="set-kemenag-nip" class="form-control form-control-sm font-mono" value="' + esc(s.kakemenag_nip || '') + '"/></div>' +
+      '    </div>' +
+      '    <div class="row g-2 mb-3">' +
+      '      <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot Tugas (%)</label><input type="number" id="set-wt" class="form-control form-control-sm font-mono" value="' + esc(s.weight_tugas ?? 30) + '"/></div>' +
+      '      <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot UH (%)</label><input type="number" id="set-wu" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uh ?? 30) + '"/></div>' +
+      '      <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot UTS (%)</label><input type="number" id="set-wts" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uts ?? 20) + '"/></div>' +
+      '      <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Bobot UAS (%)</label><input type="number" id="set-was" class="form-control form-control-sm font-mono" value="' + esc(s.weight_uas ?? 20) + '"/></div>' +
+      '    </div>' +
+      '    <button type="submit" class="btn btn-sm btn-emerald">Simpan Pengaturan Umum</button>' +
+      '  </form>' +
       '</div>';
+
+    const faviconCardHtml =
+      '<div id="card-favicon-settings" class="surface-card p-4">' +
+      '  <div class="d-flex justify-content-between align-items-start gap-2 mb-2 flex-wrap">' +
+      '    <div>' +
+      '      <h3 class="h6 fw-bold mb-1"><i class="bi bi-window-desktop me-2 text-success"></i>Pengaturan Favicon (Ikon Tab Browser)</h3>' +
+      '      <div class="small text-secondary">' + (s.has_favicon ? 'Status: <strong>Favicon Kustom Aktif</strong>' : 'Status: Menggunakan bawaan (Logo Madrasah)') + '</div>' +
+      '    </div>' +
+      (s.has_favicon ? '<button type="button" class="btn btn-sm btn-outline-danger py-1 px-2 btn-del-logo" data-type="favicon"><i class="bi bi-arrow-counterclockwise me-1"></i>Reset Default</button>' : '') +
+      '  </div>' +
+      '  <div class="surface-muted p-2 px-3 mb-3 d-flex align-items-center justify-content-between gap-2">' +
+      '    <div class="d-flex align-items-center gap-2 text-truncate">' +
+      '      <img id="preview-favicon-tab" src="' + esc(faviconPreviewSrc) + '" alt="Pratinjau Tab" style="width:18px;height:18px;object-fit:contain;border-radius:3px;" referrerpolicy="no-referrer"/>' +
+      '      <span class="small fw-semibold text-truncate">SIGAP MANSAGEKA</span>' +
+      '    </div>' +
+      '    <span class="small text-secondary flex-shrink-0">Pratinjau Tab</span>' +
+      '  </div>' +
+      '  <form id="form-favicon">' +
+      '    <div class="d-flex align-items-center gap-3 mb-3">' +
+      '      <div class="border rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0" style="width:76px;height:76px;padding:6px;">' +
+      '        <img id="preview-favicon-box" src="' + esc(faviconPreviewSrc) + '" alt="Favicon Aplikasi" style="width:48px;height:48px;object-fit:contain;" referrerpolicy="no-referrer"/>' +
+      '      </div>' +
+      '      <div class="flex-grow-1 min-w-0">' +
+      '        <label for="set-favicon" class="form-label small fw-semibold mb-1">Pilih File Favicon Baru</label>' +
+      '        <input type="file" id="set-favicon" accept=".ico,image/x-icon,image/vnd.microsoft.icon,image/png,image/jpeg" class="form-control form-control-sm" />' +
+      '        <div class="form-text">Format PNG, ICO, atau JPG persegi (disarankan 64×64 / 128×128 px, maks. 1 MB).</div>' +
+      '      </div>' +
+      '    </div>' +
+      '    <button type="submit" class="btn btn-sm btn-emerald w-100"><i class="bi bi-upload me-1"></i>Unggah &amp; Simpan Favicon</button>' +
+      '  </form>' +
+      '</div>';
+
+    const logosCardHtml =
+      '<div id="card-logos-settings" class="surface-card p-4">' +
+      '  <h3 class="h6 fw-bold mb-1"><i class="bi bi-image me-2 text-success"></i>Pengaturan Logo Kop &amp; Portal</h3>' +
+      '  <p class="small text-secondary mb-3">Format PNG/JPG (maks. 2 MB) untuk Kop Surat, Word (.docx), PDF, dan portal.</p>' +
+      '  <form id="form-logos">' +
+      '    <div class="mb-3 pb-3 border-bottom">' +
+      '      <div class="d-flex justify-content-between align-items-center mb-2">' +
+      '        <label for="set-logo-kemenag" class="form-label small fw-semibold mb-0">1. Logo Kemenag (Kiri Kop Surat)</label>' +
+      (s.has_logo_kemenag ? '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-logo" data-type="kemenag">Hapus</button>' : '') +
+      '      </div>' +
+      '      <div class="d-flex align-items-center gap-3">' +
+      '        <div class="border rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0" style="width:76px;height:76px;padding:4px;">' + kemenagPreviewHtml + '</div>' +
+      '        <div class="flex-grow-1 min-w-0"><input type="file" id="set-logo-kemenag" accept="image/png,image/jpeg" class="form-control form-control-sm" /><div class="form-text">Kosongkan jika tidak mengubah Logo Kemenag.</div></div>' +
+      '      </div>' +
+      '    </div>' +
+      '    <div class="mb-3">' +
+      '      <div class="d-flex justify-content-between align-items-center mb-2">' +
+      '        <label for="set-logo-madrasah" class="form-label small fw-semibold mb-0">2. Logo Madrasah (Kanan Kop &amp; Portal)</label>' +
+      (s.has_logo_madrasah ? '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-logo" data-type="madrasah">Reset Default</button>' : '') +
+      '      </div>' +
+      '      <div class="d-flex align-items-center gap-3">' +
+      '        <div class="border rounded bg-light d-flex align-items-center justify-content-center flex-shrink-0" style="width:76px;height:76px;padding:4px;">' + madrasahPreviewHtml + '</div>' +
+      '        <div class="flex-grow-1 min-w-0"><input type="file" id="set-logo-madrasah" accept="image/png,image/jpeg" class="form-control form-control-sm" /><div class="form-text">Kosongkan jika tidak mengubah Logo Madrasah.</div></div>' +
+      '      </div>' +
+      '    </div>' +
+      '    <button type="submit" class="btn btn-sm btn-emerald w-100"><i class="bi bi-image me-1"></i>Unggah &amp; Simpan Logo</button>' +
+      '  </form>' +
+      '</div>';
+
+    let bodyHtml = '';
+    if (activeTab === 'general') {
+      bodyHtml = '<div class="row g-3"><div class="col-12 col-xl-9">' + generalCardHtml + '</div></div>';
+    } else if (activeTab === 'favicon') {
+      bodyHtml = '<div class="row g-3"><div class="col-12 col-lg-7">' + faviconCardHtml + '</div></div>';
+    } else if (activeTab === 'logos') {
+      bodyHtml = '<div class="row g-3"><div class="col-12 col-lg-7">' + logosCardHtml + '</div></div>';
+    } else {
+      bodyHtml =
+        '<div class="row g-3 align-items-start">' +
+        '  <div class="col-lg-7">' + generalCardHtml + '</div>' +
+        '  <div class="col-lg-5"><div class="d-flex flex-column gap-3">' + faviconCardHtml + logosCardHtml + '</div></div>' +
+        '</div>';
+    }
+
+    container.innerHTML =
+      '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">' +
+      '  <div class="segmented-bar" role="tablist" aria-label="Menu Pengaturan Administrator">' +
+      '    <button type="button" class="segmented-btn btn-settings-tab' + (activeTab === 'all' ? ' active' : '') + '" data-stab="all"><i class="bi bi-grid me-1"></i>Semua Pengaturan</button>' +
+      '    <button type="button" class="segmented-btn btn-settings-tab' + (activeTab === 'general' ? ' active' : '') + '" data-stab="general"><i class="bi bi-sliders me-1"></i>Identitas &amp; Kop</button>' +
+      '    <button type="button" class="segmented-btn btn-settings-tab' + (activeTab === 'favicon' ? ' active' : '') + '" data-stab="favicon"><i class="bi bi-window-desktop me-1"></i>Favicon (Ikon Tab)</button>' +
+      '    <button type="button" class="segmented-btn btn-settings-tab' + (activeTab === 'logos' ? ' active' : '') + '" data-stab="logos"><i class="bi bi-image me-1"></i>Logo Kop &amp; Portal</button>' +
+      '  </div>' +
+      '</div>' +
+      bodyHtml;
+
+    container.querySelectorAll('.btn-settings-tab').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.settingsTab = btn.getAttribute('data-stab') || 'all';
+        renderSettings(container);
+      });
+    });
 
     const fset = document.getElementById('form-settings');
     if (fset) {
@@ -8330,15 +8995,63 @@
       });
     }
 
+    const favInput = document.getElementById('set-favicon');
+    if (favInput) {
+      favInput.addEventListener('change', async function () {
+        const file = favInput.files && favInput.files[0];
+        if (!file) return;
+        if (file.size > 1 * 1024 * 1024) {
+          showToast('Ukuran Favicon melebihi batas maksimum 1 MB.', 'warning');
+          favInput.value = '';
+          return;
+        }
+        try {
+          const dataUrl = await fileToBase64(file);
+          const pTab = document.getElementById('preview-favicon-tab');
+          const pBox = document.getElementById('preview-favicon-box');
+          if (pTab) pTab.src = dataUrl;
+          if (pBox) pBox.src = dataUrl;
+        } catch (_) {}
+      });
+    }
+
+    const ffav = document.getElementById('form-favicon');
+    if (ffav) {
+      ffav.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const fFile = document.getElementById('set-favicon').files[0];
+        if (!fFile) {
+          showToast('Pilih file Favicon (PNG, ICO, atau JPG) terlebih dahulu.', 'warning');
+          return;
+        }
+        if (fFile.size > 1 * 1024 * 1024) {
+          showToast('Ukuran Favicon melebihi batas maksimum 1 MB.', 'warning');
+          return;
+        }
+        try {
+          const faviconData = await fileToBase64(fFile);
+          const res = await api.request('/settings/favicon', {
+            method: 'POST',
+            body: { favicon_data: faviconData },
+          });
+          state.settings = res.settings;
+          applyBrandLogos();
+          showToast('Favicon aplikasi berhasil diperbarui.', 'success');
+          renderSettings(container);
+        } catch (err) {
+          showToast(err.message, 'danger');
+        }
+      });
+    }
+
     const flogo = document.getElementById('form-logos');
     if (flogo) {
       flogo.addEventListener('submit', async function (e) {
         e.preventDefault();
         const kFile = document.getElementById('set-logo-kemenag').files[0];
         const mFile = document.getElementById('set-logo-madrasah').files[0];
-        const fFile = document.getElementById('set-favicon').files[0];
-        if (!kFile && !mFile && !fFile) {
-          showToast('Pilih minimal satu file Logo atau Favicon (PNG/JPG/ICO).', 'warning');
+        if (!kFile && !mFile) {
+          showToast('Pilih minimal satu file Logo Kemenag atau Logo Madrasah (PNG/JPG).', 'warning');
           return;
         }
         if (kFile && kFile.size > 2 * 1024 * 1024) {
@@ -8349,19 +9062,14 @@
           showToast('Ukuran Logo Madrasah melebihi batas maksimum 2 MB.', 'warning');
           return;
         }
-        if (fFile && fFile.size > 1 * 1024 * 1024) {
-          showToast('Ukuran Favicon melebihi batas maksimum 1 MB.', 'warning');
-          return;
-        }
         try {
           const payload = {};
           if (kFile) payload.logo_kemenag = await fileToBase64(kFile);
           if (mFile) payload.logo_madrasah = await fileToBase64(mFile);
-          if (fFile) payload.favicon_data = await fileToBase64(fFile);
           const res = await api.request('/settings/logos', { method: 'POST', body: payload });
           state.settings = res.settings;
           applyBrandLogos();
-          showToast('Logo / Favicon aplikasi berhasil disimpan.', 'success');
+          showToast('Logo aplikasi berhasil disimpan.', 'success');
           renderSettings(container);
         } catch (err) {
           showToast(err.message, 'danger');

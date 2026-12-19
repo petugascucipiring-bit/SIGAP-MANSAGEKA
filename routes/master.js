@@ -214,7 +214,8 @@ function createMasterRouter(db, authMiddleware) {
         return res.status(404).end();
       }
       res.setHeader('Content-Type', decoded.mime);
-      res.setHeader('Cache-Control', 'public, max-age=60');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      res.setHeader('X-LiteSpeed-Cache-Control', 'no-cache');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       return res.send(decoded.buffer);
     } catch (err) {
@@ -289,6 +290,22 @@ function createMasterRouter(db, authMiddleware) {
         return res.json({ settings: toPublicSettings(updated) });
       } catch (err) {
         return res.status(500).json({ error: 'Gagal mengunggah logo / favicon pengaturan.' });
+      }
+    }
+  );
+
+  router.post(
+    '/settings/favicon',
+    authMiddleware.requireAuth,
+    authMiddleware.requireRoles(['ADMIN']),
+    async function (req, res) {
+      try {
+        const parsed = parseValidatedFaviconUpload(req.body && req.body.favicon_data);
+        if (parsed.error) return res.status(400).json({ error: 'Favicon: ' + parsed.error });
+        const updated = await db.updateSettings({ favicon_data: parsed.dataUrl });
+        return res.json({ settings: toPublicSettings(updated) });
+      } catch (err) {
+        return res.status(500).json({ error: 'Gagal mengunggah favicon pengaturan.' });
       }
     }
   );

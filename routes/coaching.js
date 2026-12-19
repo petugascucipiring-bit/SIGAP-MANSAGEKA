@@ -4,6 +4,8 @@ const express = require('express');
 const {
   sendBeritaAcaraWord,
   sendBeritaAcaraPdf,
+  sendStudentCoachingHistoryWord,
+  sendStudentCoachingHistoryPdf,
   sendExcelWorkbook,
   sendWordDocument,
   sendPdfDocument,
@@ -103,6 +105,193 @@ function filterByCoachingScope(list, scope, userId) {
       (hasClasses && scope.classIds.has(Number(item.class_id))) ||
       isOwnedCoachingRecord(item, userId)
   );
+}
+
+/**
+ * Resolves strict class scope for per-student tiered coaching history print/recap:
+ * - ADMIN & KEPALA_MADRASAH: all classes.
+ * - WALI_KELAS: strictly homeroom classes (classes where homeroom_teacher_id === user.id).
+ * - GURU_BK: strictly assigned BK classes/grades (user.assigned_class_ids).
+ * - Pure GURU_MAPEL: denied.
+ */
+async function resolveStudentCoachingHistoryScope(db, user) {
+  const roles = Array.isArray(user && user.roles) ? user.roles : [];
+  if (roles.includes('ADMIN') || roles.includes('KEPALA_MADRASAH')) {
+    return {
+      allowed: true,
+      all: true,
+      classIds: null,
+      homeroomIds: new Set(),
+      bkIds: new Set(),
+      roleLabel: roles.includes('ADMIN') ? 'Administrator' : 'Kepala Madrasah',
+    };
+  }
+
+  const isWali = roles.includes('WALI_KELAS');
+  const isBk = roles.includes('GURU_BK');
+  if (!isWali && !isBk) {
+    return {
+      allowed: false,
+      all: false,
+      classIds: new Set(),
+      homeroomIds: new Set(),
+      bkIds: new Set(),
+      roleLabel: '',
+    };
+  }
+
+  const uid = Number(user && user.id);
+  const classIds = new Set();
+  const homeroomIds = new Set();
+  const bkIds = new Set();
+
+  if (isWali && Number.isInteger(uid) && uid > 0) {
+    const classes = await db.listClasses();
+    classes.forEach((c) => {
+      if (Number(c.homeroom_teacher_id) === uid) {
+        const cid = Number(c.id);
+        if (Number.isInteger(cid) && cid > 0) {
+          homeroomIds.add(cid);
+          classIds.add(cid);
+        }
+      }
+    });
+  }
+
+  if (isBk) {
+    const assigned = Array.isArray(user && user.assigned_class_ids)
+      ? user.assigned_class_ids.map((id) => Number(id)).filter((n) => Number.isInteger(n) && n > 0)
+      : [];
+    assigned.forEach((cid) => {
+      bkIds.add(cid);
+      classIds.add(cid);
+    });
+  }
+
+  const roleLabel =
+    isWali && isBk
+      ? 'Wali Kelas & Guru BK'
+      : isWali
+      ? 'Wali Kelas'
+      : 'Guru Bimbingan Konseling (BK)';
+
+  return { allowed: true, all: false, classIds, homeroomIds, bkIds, roleLabel };
+}
+
+async function buildStudentCoachingHistoryReport(db, student, semester, scope, user) {
+  const studentId = Number(student.id);
+  const [cases, positives, achievements, classes, settings] = await Promise.all([
+    db.listViolationCases({ studentId, semester }),
+    db.listPositiveRecords({ studentId, semester }),
+    db.listAchievements({ studentId, semester }),
+    db.listClasses(),
+    db.getSettings(),
+  ]);
+
+  const classInfo = classes.find((c) => Number(c.id) === Number(student.class_id)) || {
+    id: student.class_id,
+    name: student.class_name || '-',
+    grade_level: student.grade_level || '',
+    homeroom_teacher_id: null,
+    homeroom_teacher_name: '',
+  };
+
+  let totalMinutes = 0;
+  let stageMapelMinutes = 0;
+  let stageWaliMinutes = 0;
+  let stageBkMinutes = 0;
+  let stageKepmadMinutes = 0;
+  let severityRingan = 0;
+  let severitySedang = 0;
+  let severityBerat = 0;
+  let activeCases = 0;
+  let resolvedCases = 0;
+
+  cases.forEach((c) => {
+    if (c.severity === 'BERAT') severityBerat += 1;
+    else if (c.severity === 'SEDANG') severitySedang += 1;
+    else severityRingan += 1;
+    if (c.current_stage === 'SELESAI') resolvedCases += 1;
+    else activeCases += 1;
+    const mins = Array.isArray(c.minutes) ? c.minutes : [];
+    totalMinutes += mins.length;
+    mins.forEach((m) => {
+      if (m.stage === 'GURU_MAPEL') stageMapelMinutes += 1;
+      else if (m.stage === 'WALI_KELAS') stageWaliMinutes += 1;
+      else if (m.stage === 'GURU_BK') stageBkMinutes += 1;
+      else if (m.stage === 'KEPALA_MADRASAH') stageKepmadMinutes += 1;
+    });
+  });
+
+  const cid = Number(student.class_id);
+  const roles = Array.isArray(user && user.roles) ? user.roles : [];
+  let rightTitle = 'Petugas Pembinaan Siswa';
+  if (scope.homeroomIds && scope.homeroomIds.has(cid)) {
+    rightTitle = 'Wali Kelas ' + (classInfo.name || student.class_name || '');
+  } else if (scope.bkIds && scope.bkIds.has(cid)) {
+    rightTitle = 'Guru Bimbingan Konseling (BK)';
+  } else if (roles.includes('KEPALA_MADRASAH')) {
+    rightTitle = 'Kepala Madrasah';
+  } else if (roles.includes('ADMIN')) {
+    rightTitle = 'Administrator Madrasah';
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const dualSignature = {
+    leftTop: 'Mengetahui,',
+    leftTitle: 'Kepala Madrasah',
+    leftName: (settings && settings.headmaster_name) || '.........................',
+    leftNip: settings && settings.headmaster_nip ? 'NIP. ' + settings.headmaster_nip : '',
+    rightTop: 'Wonosari, ' + today,
+    rightTitle,
+    rightName: (user && user.full_name) || '.........................',
+    rightNip: user && user.nip ? 'NIP. ' + user.nip : '',
+  };
+
+  return {
+    student: {
+      id: student.id,
+      nis: student.nis || '-',
+      nisn: student.nisn || '',
+      full_name: student.full_name || '-',
+      gender: student.gender || 'L',
+      class_id: student.class_id,
+      class_name: student.class_name || classInfo.name || '-',
+      parent_name: student.parent_name || '',
+      parent_phone: student.parent_phone || '',
+      status: student.status || 'AKTIF',
+    },
+    classInfo,
+    semester: semester || '',
+    settings: {
+      school_name: (settings && settings.school_name) || 'MAN 1 Gunungkidul',
+      school_address: (settings && settings.school_address) || '',
+      active_academic_year: (settings && settings.active_academic_year) || '2026/2027',
+      active_semester: (settings && settings.active_semester) || 'GANJIL',
+      headmaster_name: (settings && settings.headmaster_name) || '',
+      headmaster_nip: (settings && settings.headmaster_nip) || '',
+    },
+    scopeRoleLabel: scope.roleLabel,
+    summary: {
+      totalCases: cases.length,
+      activeCases,
+      resolvedCases,
+      severityRingan,
+      severitySedang,
+      severityBerat,
+      totalMinutes,
+      stageMapelMinutes,
+      stageWaliMinutes,
+      stageBkMinutes,
+      stageKepmadMinutes,
+      totalPositives: positives.length,
+      totalAchievements: achievements.length,
+    },
+    cases,
+    positives,
+    achievements,
+    dualSignature,
+  };
 }
 
 function createCoachingRouter(db, authMiddleware) {
@@ -814,6 +1003,206 @@ function createCoachingRouter(db, authMiddleware) {
       return res.status(500).json({ error: 'Gagal mengekspor data pembinaan siswa.' });
     }
   });
+
+  // Rekapitulasi Riwayat Pembinaan Berjenjang Per Siswa (Khusus Wali Kelas di kelas perwalian & Guru BK di kelas/jenjang tugas BK)
+  router.get('/coaching/student-history/:studentId', authMiddleware.requireAuth, async function (req, res) {
+    try {
+      const studentId = Number(req.params.studentId);
+      if (!Number.isInteger(studentId) || studentId <= 0) {
+        return res.status(400).json({ error: 'ID siswa tidak valid.' });
+      }
+      const scope = await resolveStudentCoachingHistoryScope(db, req.user);
+      if (!scope.allowed) {
+        return res.status(403).json({
+          error: 'Cetak rekapitulasi riwayat pembinaan berjenjang per siswa hanya tersedia untuk Wali Kelas (kelas perwalian), Guru BK (kelas/jenjang tugas BK), Kepala Madrasah, dan Administrator.',
+        });
+      }
+      const student = await db.findStudentById(studentId);
+      if (!student) {
+        return res.status(404).json({ error: 'Data siswa tidak ditemukan.' });
+      }
+      if (!scope.all && (!scope.classIds || !scope.classIds.has(Number(student.class_id)))) {
+        const roles = Array.isArray(req.user.roles) ? req.user.roles : [];
+        const msg =
+          roles.includes('WALI_KELAS') && !roles.includes('GURU_BK')
+            ? 'Wali Kelas hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas perwaliannya.'
+            : roles.includes('GURU_BK') && !roles.includes('WALI_KELAS')
+            ? 'Guru BK hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas/jenjang yang ditugaskan.'
+            : 'Siswa tersebut tidak berada dalam kelas perwalian maupun kelas/jenjang tugas BK Anda.';
+        return res.status(403).json({ error: msg });
+      }
+
+      const semester = parseSemesterParam(req.query.semester);
+      const report = await buildStudentCoachingHistoryReport(db, student, semester, scope, req.user);
+      return res.json({ report });
+    } catch (err) {
+      console.error('[SIGAP] GET /coaching/student-history error:', err);
+      return res.status(500).json({ error: 'Gagal memuat rekapitulasi riwayat pembinaan berjenjang siswa.' });
+    }
+  });
+
+  router.get(
+    '/coaching/student-history/:studentId/export/:format',
+    authMiddleware.requireAuth,
+    async function (req, res) {
+      try {
+        const studentId = Number(req.params.studentId);
+        if (!Number.isInteger(studentId) || studentId <= 0) {
+          return res.status(400).json({ error: 'ID siswa tidak valid.' });
+        }
+        const format = String(req.params.format || 'pdf').toLowerCase();
+        if (!['pdf', 'docx', 'xlsx'].includes(format)) {
+          return res.status(400).json({ error: 'Format ekspor harus pdf, docx, atau xlsx.' });
+        }
+
+        const scope = await resolveStudentCoachingHistoryScope(db, req.user);
+        if (!scope.allowed) {
+          return res.status(403).json({
+            error: 'Ekspor rekapitulasi riwayat pembinaan berjenjang per siswa hanya tersedia untuk Wali Kelas, Guru BK, Kepala Madrasah, dan Administrator.',
+          });
+        }
+        const student = await db.findStudentById(studentId);
+        if (!student) {
+          return res.status(404).json({ error: 'Data siswa tidak ditemukan.' });
+        }
+        if (!scope.all && (!scope.classIds || !scope.classIds.has(Number(student.class_id)))) {
+          const roles = Array.isArray(req.user.roles) ? req.user.roles : [];
+          const msg =
+            roles.includes('WALI_KELAS') && !roles.includes('GURU_BK')
+              ? 'Wali Kelas hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas perwaliannya.'
+              : roles.includes('GURU_BK') && !roles.includes('WALI_KELAS')
+              ? 'Guru BK hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas/jenjang yang ditugaskan.'
+              : 'Siswa tersebut tidak berada dalam kelas perwalian maupun kelas/jenjang tugas BK Anda.';
+          return res.status(403).json({ error: msg });
+        }
+
+        const semester = parseSemesterParam(req.query.semester);
+        const [report, settings] = await Promise.all([
+          buildStudentCoachingHistoryReport(db, student, semester, scope, req.user),
+          db.getSettings(),
+        ]);
+
+        const safeName = String(student.full_name || 'siswa')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 40);
+        const filenameBase = 'rekap-pembinaan-' + (student.nis || studentId) + '-' + (safeName || 'siswa');
+
+        if (format === 'docx') {
+          return await sendStudentCoachingHistoryWord({
+            res,
+            filename: filenameBase + '.docx',
+            settings,
+            report,
+          });
+        }
+
+        if (format === 'xlsx') {
+          const semLabel =
+            semester === 'GANJIL'
+              ? 'Semester Ganjil'
+              : semester === 'GENAP'
+              ? 'Semester Genap'
+              : 'Semua Semester';
+          const excelRows = [];
+          let no = 1;
+          report.cases.forEach((c) => {
+            const mins = Array.isArray(c.minutes) ? c.minutes : [];
+            if (mins.length === 0) {
+              excelRows.push({
+                no: no++,
+                jenis: 'Pelanggaran (' + c.severity + ')',
+                tanggal: c.occurred_on || '-',
+                tahap: STAGE_LABEL_TEXT[c.current_stage] || c.current_stage,
+                uraian: c.manual_criteria + (c.description ? ' — ' + c.description : ''),
+                tindak_lanjut: '-',
+                petugas: c.reporter_name || '-',
+                status: c.final_decision && c.final_decision !== 'BELUM_ADA' ? c.final_decision : 'Belum ada BA',
+              });
+            } else {
+              mins.forEach((m) => {
+                excelRows.push({
+                  no: no++,
+                  jenis: 'Pelanggaran (' + c.severity + ') · ' + (m.document_number || '-'),
+                  tanggal: m.action_date || c.occurred_on || '-',
+                  tahap: (STAGE_LABEL_TEXT[m.stage] || m.stage) + ' Ke-' + (m.handling_sequence || 1),
+                  uraian: c.manual_criteria + ' | Pembinaan: ' + (m.summary || '-'),
+                  tindak_lanjut:
+                    (m.follow_up_plan || '-') +
+                    (m.student_commitment ? ' | Komitmen: ' + m.student_commitment : ''),
+                  petugas: m.handler_name || '-',
+                  status: m.escalated_to || '-',
+                });
+              });
+            }
+          });
+          report.positives.forEach((p) => {
+            excelRows.push({
+              no: no++,
+              jenis: 'Catatan Positif (' + p.aspect + ')',
+              tanggal: p.recorded_on || '-',
+              tahap: 'Catatan Positif',
+              uraian: p.manual_criteria + (p.description ? ' — ' + p.description : ''),
+              tindak_lanjut: '-',
+              petugas: p.recorder_name || '-',
+              status: 'Tercatat',
+            });
+          });
+          report.achievements.forEach((a) => {
+            excelRows.push({
+              no: no++,
+              jenis: 'Prestasi (' + a.level + ')',
+              tanggal: a.achieved_on || '-',
+              tahap: 'Prestasi Siswa',
+              uraian: a.title + ' — ' + a.rank_result + (a.organizer ? ' (' + a.organizer + ')' : ''),
+              tindak_lanjut: a.certificate_note || '-',
+              petugas: a.recorder_name || '-',
+              status: 'Tercatat',
+            });
+          });
+
+          return await sendExcelWorkbook({
+            res,
+            filename: filenameBase + '.xlsx',
+            title: 'REKAPITULASI RIWAYAT PEMBINAAN BERJENJANG PESERTA DIDIK',
+            subtitle:
+              report.student.full_name +
+              ' (NIS ' +
+              report.student.nis +
+              ' · Kelas ' +
+              report.student.class_name +
+              ') · TA ' +
+              report.settings.active_academic_year +
+              ' · ' +
+              semLabel,
+            columns: [
+              { key: 'no', label: 'No', width: 5, align: 'right' },
+              { key: 'jenis', label: 'Jenis & Nomor Dokumen', width: 24 },
+              { key: 'tanggal', label: 'Tanggal', width: 12 },
+              { key: 'tahap', label: 'Tahap / Kategori', width: 22 },
+              { key: 'uraian', label: 'Kriteria & Uraian Pembinaan', width: 38 },
+              { key: 'tindak_lanjut', label: 'Tindak Lanjut & Komitmen', width: 28 },
+              { key: 'petugas', label: 'Petugas / Pencatat', width: 20 },
+              { key: 'status', label: 'Status / Eskalasi', width: 18 },
+            ],
+            rows: excelRows,
+            dualSignature: report.dualSignature,
+          });
+        }
+
+        return sendStudentCoachingHistoryPdf({
+          res,
+          filename: filenameBase + '.pdf',
+          settings,
+          report,
+        });
+      } catch (err) {
+        console.error('[SIGAP] GET /coaching/student-history/export error:', err);
+        return res.status(500).json({ error: 'Gagal mengekspor rekapitulasi riwayat pembinaan berjenjang siswa.' });
+      }
+    }
+  );
 
   return router;
 }

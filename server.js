@@ -2,6 +2,7 @@
 
 require('dotenv').config();
 
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const mysql = require('mysql2/promise');
@@ -18,6 +19,31 @@ const createJournalRouter = require('./routes/journal');
 const { decodeStoredFavicon, decodeStoredLogo } = require('./utils/logoHelper');
 
 const PORT = Number(process.env.PORT || 3000);
+const SERVER_BOOT_VERSION = String(Date.now());
+const INDEX_HTML_PATH = path.join(__dirname, 'public', 'index.html');
+
+function setStrictNoCacheHeaders(res) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Surrogate-Control', 'no-store');
+  res.setHeader('X-LiteSpeed-Cache-Control', 'no-cache');
+}
+
+function sendNoCacheIndexHtml(res) {
+  try {
+    let html = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
+    html = html
+      .replace(/\/css\/app\.css(?:\?v=[^"']*)?/g, '/css/app.css?v=' + SERVER_BOOT_VERSION)
+      .replace(/\/js\/api\.js(?:\?v=[^"']*)?/g, '/js/api.js?v=' + SERVER_BOOT_VERSION)
+      .replace(/\/js\/app\.js(?:\?v=[^"']*)?/g, '/js/app.js?v=' + SERVER_BOOT_VERSION);
+    setStrictNoCacheHeaders(res);
+    res.setHeader('Content-Type', 'text/html; charset=UTF-8');
+    return res.send(html);
+  } catch (err) {
+    return res.status(500).send('Gagal memuat halaman aplikasi.');
+  }
+}
 
 function createMysqlPoolIfConfigured() {
   if (!process.env.DB_HOST || !process.env.DB_USER || !process.env.DB_NAME) {
@@ -60,15 +86,21 @@ async function startServer() {
   app.use(express.json({ limit: '8mb' }));
   app.use(express.urlencoded({ extended: true, limit: '8mb' }));
 
+  // Pastikan halaman utama selalu menyajikan versi aset terbaru setelah deploy ulang (anti-cache browser & LiteSpeed)
+  app.get(['/', '/index.html'], function (req, res) {
+    return sendNoCacheIndexHtml(res);
+  });
+
   // Sajikan aset gambar dan frontend statis HTML5 + Bootstrap 5
   app.use('/assets', express.static(path.join(__dirname, 'src', 'assets'), { maxAge: '1d' }));
   app.use(
     express.static(path.join(__dirname, 'public'), {
-      etag: true,
-      lastModified: true,
+      index: false,
+      etag: false,
+      lastModified: false,
       setHeaders: function (res, filePath) {
         if (/\.(html|css|js)$/i.test(filePath)) {
-          res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+          setStrictNoCacheHeaders(res);
         }
       },
     })
@@ -81,22 +113,29 @@ async function startServer() {
       const customFav = decodeStoredFavicon(settings && settings.favicon_data);
       if (customFav) {
         res.setHeader('Content-Type', customFav.mime);
-        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        setStrictNoCacheHeaders(res);
         res.setHeader('X-Content-Type-Options', 'nosniff');
         return res.send(customFav.buffer);
       }
       const customMadrasah = decodeStoredLogo(settings && settings.logo_madrasah);
       if (customMadrasah) {
         res.setHeader('Content-Type', customMadrasah.mime);
-        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        setStrictNoCacheHeaders(res);
         res.setHeader('X-Content-Type-Options', 'nosniff');
         return res.send(customMadrasah.buffer);
       }
-      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      res.setHeader('X-LiteSpeed-Cache-Control', 'no-cache');
       return res.sendFile(path.join(__dirname, 'src', 'assets', 'images', 'mansageka_emblem_1796887533532.jpg'));
     } catch (err) {
       return res.status(404).end();
     }
+  });
+
+  // Anti-cache untuk seluruh endpoint API
+  app.use('/api', function (req, res, next) {
+    setStrictNoCacheHeaders(res);
+    next();
   });
 
   // Endpoint healthcheck untuk pemantauan LiteSpeed / Hostinger
@@ -113,6 +152,7 @@ async function startServer() {
     return res.json({
       status: 'ok',
       app: 'SIGAP MANSAGEKA',
+      buildVersion: SERVER_BOOT_VERSION,
       dbMode: db.mode,
       mysqlConnected,
     });
@@ -132,8 +172,7 @@ async function startServer() {
     if (req.path.startsWith('/api/')) {
       return res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
     }
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    return res.sendFile(path.join(__dirname, 'public', 'index.html'));
+    return sendNoCacheIndexHtml(res);
   });
 
   const server = app.listen(PORT, '0.0.0.0', function () {

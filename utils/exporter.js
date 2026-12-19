@@ -869,10 +869,716 @@ function sendBeritaAcaraPdf({ res, filename, settings, minute, caseData }) {
   doc.end();
 }
 
+const COACHING_STAGE_LABELS = {
+  GURU_MAPEL: 'Tahap 1 — Guru Mata Pelajaran',
+  WALI_KELAS: 'Tahap 2 — Wali Kelas',
+  GURU_BK: 'Tahap 3 — Guru BK',
+  KEPALA_MADRASAH: 'Tahap 4 — Kepala Madrasah',
+  SELESAI: 'Selesai / Tuntas',
+};
+
+const COACHING_ESC_LABELS = {
+  TIDAK: 'Tetap di Tahap Berjalan',
+  WALI_KELAS: 'Dieskalasi ke Tahap 2 (Wali Kelas)',
+  GURU_BK: 'Dieskalasi ke Tahap 3 (Guru BK)',
+  KEPALA_MADRASAH: 'Dieskalasi ke Tahap 4 (Kepala Madrasah)',
+  SELESAI: 'Selesai / Tuntas',
+};
+
+function formatStudentHistoryMetaLines(report) {
+  const st = report.student || {};
+  const cls = report.classInfo || {};
+  const semText =
+    report.semester === 'GANJIL'
+      ? 'Semester Ganjil'
+      : report.semester === 'GENAP'
+      ? 'Semester Genap'
+      : 'Semua Semester';
+  const yearText = (report.settings && report.settings.active_academic_year) || '2026/2027';
+  return {
+    subtitle:
+      ((report.settings && report.settings.school_name) || 'MAN 1 Gunungkidul') +
+      ' · Tahun Ajaran ' +
+      yearText +
+      ' · ' +
+      semText,
+    identityPairs: [
+      ['Nama Peserta Didik', st.full_name || '-'],
+      ['NIS / NISN', (st.nis || '-') + (st.nisn ? ' / ' + st.nisn : '')],
+      ['Kelas / Jenjang', (st.class_name || cls.name || '-') + (cls.grade_level ? ' (Kelas ' + cls.grade_level + ')' : '')],
+      ['Jenis Kelamin', st.gender === 'P' ? 'Perempuan' : 'Laki-laki'],
+      ['Wali Kelas', cls.homeroom_teacher_name || '-'],
+      [
+        'Orang Tua / Wali',
+        (st.parent_name || '-') + (st.parent_phone ? ' (' + st.parent_phone + ')' : ''),
+      ],
+      ['Periode Rekap', 'Tahun Ajaran ' + yearText + ' · ' + semText],
+    ],
+  };
+}
+
+async function sendStudentCoachingHistoryWord({ res, filename, settings, report }) {
+  const meta = formatStudentHistoryMetaLines(report);
+  const sum = report.summary || {};
+  const cases = Array.isArray(report.cases) ? report.cases : [];
+  const positives = Array.isArray(report.positives) ? report.positives : [];
+  const achievements = Array.isArray(report.achievements) ? report.achievements : [];
+  const sig = report.dualSignature || {};
+
+  const thinBorder = {
+    top: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+    bottom: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+    left: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+    right: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+  };
+
+  function makeCell(text, opts = {}) {
+    return new TableCell({
+      borders: opts.noBorder ? NO_BORDERS : thinBorder,
+      width: opts.widthPct ? { size: opts.widthPct, type: WidthType.PERCENTAGE } : undefined,
+      shading: opts.shading ? { fill: opts.shading } : undefined,
+      children: [
+        new Paragraph({
+          alignment: opts.align || AlignmentType.LEFT,
+          spacing: { before: 40, after: 40 },
+          children: [
+            new TextRun({
+              text: String(text === null || text === undefined ? '-' : text),
+              bold: !!opts.bold,
+              underline: opts.underline ? {} : undefined,
+              size: opts.size || 18,
+              color: opts.color || '0F172A',
+            }),
+          ],
+        }),
+      ],
+    });
+  }
+
+  const children = [
+    ...buildWordKopParagraphs(settings),
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 80, after: 40 },
+      children: [
+        new TextRun({
+          text: 'REKAPITULASI RIWAYAT PEMBINAAN BERJENJANG PESERTA DIDIK',
+          bold: true,
+          size: 24,
+          underline: {},
+        }),
+      ],
+    }),
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 180 },
+      children: [new TextRun({ text: meta.subtitle, size: 19, color: '475569' })],
+    }),
+    new Paragraph({
+      spacing: { before: 60, after: 80 },
+      children: [new TextRun({ text: 'A. IDENTITAS PESERTA DIDIK', bold: true, size: 20 })],
+    }),
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: meta.identityPairs.map(
+        (pair) =>
+          new TableRow({
+            children: [
+              makeCell(pair[0], { bold: true, widthPct: 30, shading: 'F8FAFC' }),
+              makeCell(pair[1], { widthPct: 70 }),
+            ],
+          })
+      ),
+    }),
+    new Paragraph({
+      spacing: { before: 180, after: 80 },
+      children: [new TextRun({ text: 'B. RINGKASAN PEMBINAAN BERJENJANG', bold: true, size: 20 })],
+    }),
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            makeCell('Total Kasus Pelanggaran', { bold: true, align: AlignmentType.CENTER, shading: '047857', color: 'FFFFFF' }),
+            makeCell('Total Berita Acara', { bold: true, align: AlignmentType.CENTER, shading: '047857', color: 'FFFFFF' }),
+            makeCell('Catatan Positif', { bold: true, align: AlignmentType.CENTER, shading: '047857', color: 'FFFFFF' }),
+            makeCell('Prestasi Siswa', { bold: true, align: AlignmentType.CENTER, shading: '047857', color: 'FFFFFF' }),
+          ],
+        }),
+        new TableRow({
+          children: [
+            makeCell(
+              `${sum.totalCases || 0} kasus (Ringan: ${sum.severityRingan || 0}, Sedang: ${sum.severitySedang || 0}, Berat: ${sum.severityBerat || 0})`,
+              { align: AlignmentType.CENTER }
+            ),
+            makeCell(
+              `${sum.totalMinutes || 0} BA (Mapel: ${sum.stageMapelMinutes || 0}, Wali: ${sum.stageWaliMinutes || 0}, BK: ${sum.stageBkMinutes || 0}, Kepmad: ${sum.stageKepmadMinutes || 0})`,
+              { align: AlignmentType.CENTER }
+            ),
+            makeCell(`${sum.totalPositives || 0} catatan`, { align: AlignmentType.CENTER }),
+            makeCell(`${sum.totalAchievements || 0} prestasi`, { align: AlignmentType.CENTER }),
+          ],
+        }),
+      ],
+    }),
+    new Paragraph({
+      spacing: { before: 200, after: 80 },
+      children: [new TextRun({ text: 'C. RIWAYAT KASUS PELANGGARAN & PENANGANAN BERJENJANG', bold: true, size: 20 })],
+    }),
+  ];
+
+  if (cases.length === 0) {
+    children.push(
+      new Paragraph({
+        spacing: { after: 140 },
+        children: [
+          new TextRun({
+            text: 'Tidak terdapat catatan kasus pelanggaran pada periode rekap ini.',
+            italics: true,
+            size: 19,
+            color: '475569',
+          }),
+        ],
+      })
+    );
+  } else {
+    cases.forEach((c, idx) => {
+      const decText =
+        c.final_decision && c.final_decision !== 'BELUM_ADA'
+          ? DECISION_LABELS[c.final_decision] || c.final_decision
+          : '-';
+      children.push(
+        new Paragraph({
+          spacing: { before: 120, after: 40 },
+          children: [
+            new TextRun({
+              text: `${idx + 1}. [${c.occurred_on || '-'}] Pelanggaran ${c.severity || '-'} — ${c.manual_criteria || '-'}`,
+              bold: true,
+              size: 19,
+            }),
+          ],
+        }),
+        new Paragraph({
+          spacing: { after: 60 },
+          children: [
+            new TextRun({
+              text:
+                `Tahap Saat Ini: ${COACHING_STAGE_LABELS[c.current_stage] || c.current_stage} | ` +
+                `Eskalasi (M/W/BK): ${c.mapel_count || 0}/3 · ${c.walikelas_count || 0}/3 · ${c.bk_count || 0}/3 | ` +
+                `Keputusan Akhir: ${decText}` +
+                (c.description ? `\nKronologi: ${c.description}` : ''),
+              size: 18,
+              color: '334155',
+            }),
+          ],
+        })
+      );
+
+      const mins = Array.isArray(c.minutes) ? c.minutes : [];
+      if (mins.length > 0) {
+        children.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  makeCell('No. BA & Tanggal', { bold: true, shading: 'F1F5F9', widthPct: 18, size: 17 }),
+                  makeCell('Tahap & Petugas', { bold: true, shading: 'F1F5F9', widthPct: 22, size: 17 }),
+                  makeCell('Uraian Pembinaan & Tindak Lanjut', { bold: true, shading: 'F1F5F9', widthPct: 40, size: 17 }),
+                  makeCell('Status / Eskalasi', { bold: true, shading: 'F1F5F9', widthPct: 20, size: 17 }),
+                ],
+              }),
+              ...mins.map(
+                (m) =>
+                  new TableRow({
+                    children: [
+                      makeCell(`${m.document_number || '-'}\n${m.action_date || '-'}`, { size: 17 }),
+                      makeCell(
+                        `${COACHING_STAGE_LABELS[m.stage] || m.stage} (Ke-${m.handling_sequence || 1})\nPetugas: ${m.handler_name || '-'}\nOrtu: ${m.parent_present ? 'Hadir' : 'Tidak Hadir'}`,
+                        { size: 17 }
+                      ),
+                      makeCell(
+                        `${m.summary || '-'}` +
+                          (m.follow_up_plan ? `\nTindak Lanjut: ${m.follow_up_plan}` : '') +
+                          (m.student_commitment ? `\nKomitmen Siswa: ${m.student_commitment}` : ''),
+                        { size: 17 }
+                      ),
+                      makeCell(COACHING_ESC_LABELS[m.escalated_to] || m.escalated_to || '-', { size: 17 }),
+                    ],
+                  })
+              ),
+            ],
+          })
+        );
+      } else {
+        children.push(
+          new Paragraph({
+            spacing: { after: 80 },
+            children: [
+              new TextRun({
+                text: '   (Belum ada Berita Acara penanganan tercatat untuk kasus ini.)',
+                italics: true,
+                size: 17,
+                color: '64748B',
+              }),
+            ],
+          })
+        );
+      }
+    });
+  }
+
+  children.push(
+    new Paragraph({
+      spacing: { before: 200, after: 80 },
+      children: [new TextRun({ text: 'D. RIWAYAT CATATAN PERILAKU POSITIF', bold: true, size: 20 })],
+    })
+  );
+
+  if (positives.length === 0) {
+    children.push(
+      new Paragraph({
+        spacing: { after: 120 },
+        children: [
+          new TextRun({
+            text: 'Belum ada catatan perilaku positif pada periode rekap ini.',
+            italics: true,
+            size: 18,
+            color: '475569',
+          }),
+        ],
+      })
+    );
+  } else {
+    children.push(
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            children: [
+              makeCell('No', { bold: true, shading: 'F1F5F9', widthPct: 7, align: AlignmentType.CENTER }),
+              makeCell('Tanggal', { bold: true, shading: 'F1F5F9', widthPct: 16 }),
+              makeCell('Aspek', { bold: true, shading: 'F1F5F9', widthPct: 17 }),
+              makeCell('Kriteria & Uraian', { bold: true, shading: 'F1F5F9', widthPct: 40 }),
+              makeCell('Pencatat', { bold: true, shading: 'F1F5F9', widthPct: 20 }),
+            ],
+          }),
+          ...positives.map(
+            (p, idx) =>
+              new TableRow({
+                children: [
+                  makeCell(idx + 1, { align: AlignmentType.CENTER }),
+                  makeCell(p.recorded_on || '-'),
+                  makeCell(p.aspect || '-'),
+                  makeCell((p.manual_criteria || '-') + (p.description ? ' — ' + p.description : '')),
+                  makeCell(p.recorder_name || '-'),
+                ],
+              })
+          ),
+        ],
+      })
+    );
+  }
+
+  children.push(
+    new Paragraph({
+      spacing: { before: 200, after: 80 },
+      children: [new TextRun({ text: 'E. RIWAYAT PRESTASI PESERTA DIDIK', bold: true, size: 20 })],
+    })
+  );
+
+  if (achievements.length === 0) {
+    children.push(
+      new Paragraph({
+        spacing: { after: 180 },
+        children: [
+          new TextRun({
+            text: 'Belum ada catatan prestasi siswa pada periode rekap ini.',
+            italics: true,
+            size: 18,
+            color: '475569',
+          }),
+        ],
+      })
+    );
+  } else {
+    children.push(
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            children: [
+              makeCell('No', { bold: true, shading: 'F1F5F9', widthPct: 7, align: AlignmentType.CENTER }),
+              makeCell('Tanggal', { bold: true, shading: 'F1F5F9', widthPct: 16 }),
+              makeCell('Tingkat', { bold: true, shading: 'F1F5F9', widthPct: 17 }),
+              makeCell('Kejuaraan & Capaian', { bold: true, shading: 'F1F5F9', widthPct: 40 }),
+              makeCell('Wali Kelas', { bold: true, shading: 'F1F5F9', widthPct: 20 }),
+            ],
+          }),
+          ...achievements.map(
+            (a, idx) =>
+              new TableRow({
+                children: [
+                  makeCell(idx + 1, { align: AlignmentType.CENTER }),
+                  makeCell(a.achieved_on || '-'),
+                  makeCell(a.level || '-'),
+                  makeCell(
+                    (a.title || '-') +
+                      ' — ' +
+                      (a.rank_result || '-') +
+                      (a.organizer ? ' (' + a.organizer + ')' : '')
+                  ),
+                  makeCell(a.recorder_name || '-'),
+                ],
+              })
+          ),
+        ],
+      })
+    );
+  }
+
+  children.push(
+    new Paragraph({ spacing: { before: 240, after: 60 }, children: [] }),
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              width: { size: 50, type: WidthType.PERCENTAGE },
+              borders: NO_BORDERS,
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: [new TextRun({ text: sig.leftTop || 'Mengetahui,', size: 19 })],
+                }),
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  spacing: { after: 560 },
+                  children: [new TextRun({ text: sig.leftTitle || 'Kepala Madrasah', size: 19 })],
+                }),
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: [
+                    new TextRun({
+                      text: sig.leftName || '.........................',
+                      bold: true,
+                      underline: {},
+                      size: 19,
+                    }),
+                  ],
+                }),
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: [new TextRun({ text: sig.leftNip || '', size: 18 })],
+                }),
+              ],
+            }),
+            new TableCell({
+              width: { size: 50, type: WidthType.PERCENTAGE },
+              borders: NO_BORDERS,
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: [new TextRun({ text: sig.rightTop || 'Wonosari, ' + new Date().toISOString().slice(0, 10), size: 19 })],
+                }),
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  spacing: { after: 560 },
+                  children: [new TextRun({ text: sig.rightTitle || 'Petugas Pembinaan', size: 19 })],
+                }),
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: [
+                    new TextRun({
+                      text: sig.rightName || '.........................',
+                      bold: true,
+                      underline: {},
+                      size: 19,
+                    }),
+                  ],
+                }),
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: [new TextRun({ text: sig.rightNip || '', size: 18 })],
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    })
+  );
+
+  const doc = new Document({ sections: [{ children }] });
+  const buffer = await Packer.toBuffer(doc);
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  );
+  res.setHeader('Content-Disposition', 'attachment; filename="' + filename + '"');
+  return res.send(buffer);
+}
+
+function sendStudentCoachingHistoryPdf({ res, filename, settings, report }) {
+  const meta = formatStudentHistoryMetaLines(report);
+  const sum = report.summary || {};
+  const cases = Array.isArray(report.cases) ? report.cases : [];
+  const positives = Array.isArray(report.positives) ? report.positives : [];
+  const achievements = Array.isArray(report.achievements) ? report.achievements : [];
+  const sig = report.dualSignature || {};
+
+  const doc = new PDFDocument({ size: 'A4', margin: 42 });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'attachment; filename="' + filename + '"');
+  doc.pipe(res);
+
+  const margin = 42;
+  const pageWidth = doc.page.width - margin * 2;
+  const ensureSpace = (needed) => {
+    if (doc.y + needed > doc.page.height - 54) {
+      doc.addPage();
+      doc.x = margin;
+    }
+  };
+
+  drawPdfKopHeader(doc, settings, margin, pageWidth);
+
+  doc
+    .font('Helvetica-Bold')
+    .fontSize(11.5)
+    .text('REKAPITULASI RIWAYAT PEMBINAAN BERJENJANG PESERTA DIDIK', margin, doc.y, {
+      width: pageWidth,
+      align: 'center',
+      underline: true,
+    });
+  doc
+    .font('Helvetica')
+    .fontSize(9)
+    .fillColor('#475569')
+    .text(meta.subtitle, margin, doc.y + 3, { width: pageWidth, align: 'center' });
+  doc.fillColor('#0F172A').moveDown(0.9);
+
+  // A. Identitas
+  doc.font('Helvetica-Bold').fontSize(10).text('A. IDENTITAS PESERTA DIDIK', margin);
+  doc.moveDown(0.3);
+  meta.identityPairs.forEach((pair) => {
+    ensureSpace(16);
+    const y = doc.y;
+    doc.font('Helvetica-Bold').fontSize(9).text(pair[0], margin, y, { width: 135 });
+    doc.font('Helvetica').fontSize(9).text(': ' + String(pair[1] || '-'), margin + 138, y, {
+      width: pageWidth - 138,
+    });
+    doc.y = Math.max(doc.y, y + 13);
+  });
+
+  // B. Ringkasan
+  doc.moveDown(0.7);
+  ensureSpace(50);
+  doc.font('Helvetica-Bold').fontSize(10).text('B. RINGKASAN PEMBINAAN BERJENJANG', margin);
+  doc.moveDown(0.3);
+  doc
+    .font('Helvetica')
+    .fontSize(9)
+    .text(
+      `• Kasus Pelanggaran: ${sum.totalCases || 0} kasus (Ringan: ${sum.severityRingan || 0}, Sedang: ${sum.severitySedang || 0}, Berat: ${sum.severityBerat || 0} | Aktif: ${sum.activeCases || 0}, Tuntas: ${sum.resolvedCases || 0})`,
+      margin,
+      doc.y,
+      { width: pageWidth }
+    );
+  doc.text(
+    `• Berita Acara Penanganan: ${sum.totalMinutes || 0} dokumen (Guru Mapel: ${sum.stageMapelMinutes || 0}, Wali Kelas: ${sum.stageWaliMinutes || 0}, Guru BK: ${sum.stageBkMinutes || 0}, Kepala Madrasah: ${sum.stageKepmadMinutes || 0})`,
+    margin,
+    doc.y + 2,
+    { width: pageWidth }
+  );
+  doc.text(
+    `• Catatan Perilaku Positif: ${sum.totalPositives || 0} catatan   |   Prestasi Siswa: ${sum.totalAchievements || 0} prestasi`,
+    margin,
+    doc.y + 2,
+    { width: pageWidth }
+  );
+
+  // C. Kasus & Kronologi
+  doc.moveDown(0.8);
+  ensureSpace(36);
+  doc.font('Helvetica-Bold').fontSize(10).text('C. RIWAYAT KASUS PELANGGARAN & PENANGANAN BERJENJANG', margin);
+  doc.moveDown(0.35);
+
+  if (cases.length === 0) {
+    doc
+      .font('Helvetica-Oblique')
+      .fontSize(9)
+      .fillColor('#475569')
+      .text('Tidak terdapat catatan kasus pelanggaran pada periode rekap ini.', margin);
+    doc.fillColor('#0F172A');
+  } else {
+    cases.forEach((c, idx) => {
+      ensureSpace(54);
+      const decText =
+        c.final_decision && c.final_decision !== 'BELUM_ADA'
+          ? DECISION_LABELS[c.final_decision] || c.final_decision
+          : '-';
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(9.5)
+        .text(
+          `${idx + 1}. [${c.occurred_on || '-'}] Pelanggaran ${c.severity || '-'} — ${c.manual_criteria || '-'}`,
+          margin,
+          doc.y,
+          { width: pageWidth }
+        );
+      doc
+        .font('Helvetica')
+        .fontSize(8.5)
+        .fillColor('#334155')
+        .text(
+          `Tahap Saat Ini: ${COACHING_STAGE_LABELS[c.current_stage] || c.current_stage} | Eskalasi (M/W/BK): ${c.mapel_count || 0}/3 · ${c.walikelas_count || 0}/3 · ${c.bk_count || 0}/3 | Keputusan: ${decText}`,
+          margin + 10,
+          doc.y + 2,
+          { width: pageWidth - 10 }
+        );
+      if (c.description) {
+        doc.text(`Kronologi: ${c.description}`, margin + 10, doc.y + 1, { width: pageWidth - 10 });
+      }
+      doc.fillColor('#0F172A');
+
+      const mins = Array.isArray(c.minutes) ? c.minutes : [];
+      if (mins.length > 0) {
+        mins.forEach((m) => {
+          ensureSpace(44);
+          doc
+            .font('Helvetica-Bold')
+            .fontSize(8.5)
+            .text(
+              `   • ${m.document_number || '-'} (${m.action_date || '-'}) — ${COACHING_STAGE_LABELS[m.stage] || m.stage} Ke-${m.handling_sequence || 1} · Petugas: ${m.handler_name || '-'}`,
+              margin + 6,
+              doc.y + 3,
+              { width: pageWidth - 6 }
+            );
+          doc
+            .font('Helvetica')
+            .fontSize(8.5)
+            .text(
+              `     Uraian: ${m.summary || '-'}` +
+                (m.follow_up_plan ? ` | Tindak Lanjut: ${m.follow_up_plan}` : '') +
+                (m.student_commitment ? ` | Komitmen: ${m.student_commitment}` : '') +
+                ` | Orang Tua: ${m.parent_present ? 'Hadir' : 'Tidak Hadir'}` +
+                ` | Status: ${COACHING_ESC_LABELS[m.escalated_to] || m.escalated_to || '-'}`,
+              margin + 6,
+              doc.y + 1,
+              { width: pageWidth - 6 }
+            );
+        });
+      } else {
+        doc
+          .font('Helvetica-Oblique')
+          .fontSize(8.5)
+          .fillColor('#64748B')
+          .text('   (Belum ada Berita Acara penanganan tercatat untuk kasus ini.)', margin + 10, doc.y + 2);
+        doc.fillColor('#0F172A');
+      }
+      doc.moveDown(0.5);
+    });
+  }
+
+  // D. Catatan Positif
+  doc.moveDown(0.5);
+  ensureSpace(36);
+  doc.font('Helvetica-Bold').fontSize(10).text('D. RIWAYAT CATATAN PERILAKU POSITIF', margin);
+  doc.moveDown(0.3);
+  if (positives.length === 0) {
+    doc
+      .font('Helvetica-Oblique')
+      .fontSize(9)
+      .fillColor('#475569')
+      .text('Belum ada catatan perilaku positif pada periode rekap ini.', margin);
+    doc.fillColor('#0F172A');
+  } else {
+    positives.forEach((p, idx) => {
+      ensureSpace(22);
+      doc
+        .font('Helvetica')
+        .fontSize(8.5)
+        .text(
+          `${idx + 1}. [${p.recorded_on || '-'}] ${p.aspect || '-'} — ${p.manual_criteria || '-'}${p.description ? ' (' + p.description + ')' : ''} · Pencatat: ${p.recorder_name || '-'}`,
+          margin,
+          doc.y + 2,
+          { width: pageWidth }
+        );
+    });
+  }
+
+  // E. Prestasi
+  doc.moveDown(0.7);
+  ensureSpace(36);
+  doc.font('Helvetica-Bold').fontSize(10).text('E. RIWAYAT PRESTASI PESERTA DIDIK', margin);
+  doc.moveDown(0.3);
+  if (achievements.length === 0) {
+    doc
+      .font('Helvetica-Oblique')
+      .fontSize(9)
+      .fillColor('#475569')
+      .text('Belum ada catatan prestasi siswa pada periode rekap ini.', margin);
+    doc.fillColor('#0F172A');
+  } else {
+    achievements.forEach((a, idx) => {
+      ensureSpace(22);
+      doc
+        .font('Helvetica')
+        .fontSize(8.5)
+        .text(
+          `${idx + 1}. [${a.achieved_on || '-'}] Tingkat ${a.level || '-'} — ${a.title || '-'} (${a.rank_result || '-'})${a.organizer ? ' · ' + a.organizer : ''} · Wali Kelas: ${a.recorder_name || '-'}`,
+          margin,
+          doc.y + 2,
+          { width: pageWidth }
+        );
+    });
+  }
+
+  // Blok Tanda Tangan
+  ensureSpace(115);
+  doc.moveDown(1.4);
+  const sigY = doc.y;
+  const colW = pageWidth / 2;
+
+  doc.font('Helvetica').fontSize(9.5).text(sig.leftTop || 'Mengetahui,', margin, sigY, { width: colW, align: 'center' });
+  doc.text(sig.leftTitle || 'Kepala Madrasah', margin, sigY + 13, { width: colW, align: 'center' });
+  doc
+    .font('Helvetica-Bold')
+    .text(sig.leftName || '.........................', margin, sigY + 62, { width: colW, align: 'center', underline: true });
+  if (sig.leftNip) {
+    doc.font('Helvetica').fontSize(8.5).text(sig.leftNip, margin, sigY + 75, { width: colW, align: 'center' });
+  }
+
+  doc
+    .font('Helvetica')
+    .fontSize(9.5)
+    .text(sig.rightTop || 'Wonosari, ' + new Date().toISOString().slice(0, 10), margin + colW, sigY, {
+      width: colW,
+      align: 'center',
+    });
+  doc.text(sig.rightTitle || 'Petugas Pembinaan', margin + colW, sigY + 13, { width: colW, align: 'center' });
+  doc
+    .font('Helvetica-Bold')
+    .text(sig.rightName || '.........................', margin + colW, sigY + 62, {
+      width: colW,
+      align: 'center',
+      underline: true,
+    });
+  if (sig.rightNip) {
+    doc.font('Helvetica').fontSize(8.5).text(sig.rightNip, margin + colW, sigY + 75, { width: colW, align: 'center' });
+  }
+
+  doc.end();
+}
+
 module.exports = {
   sendExcelWorkbook,
   sendWordDocument,
   sendPdfDocument,
   sendBeritaAcaraWord,
   sendBeritaAcaraPdf,
+  sendStudentCoachingHistoryWord,
+  sendStudentCoachingHistoryPdf,
 };

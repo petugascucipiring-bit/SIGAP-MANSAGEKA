@@ -30,6 +30,7 @@
 
     const response = await fetch('/api' + path, {
       method: opts.method || 'GET',
+      cache: 'no-store',
       headers: headers,
       body:
         opts.body !== undefined
