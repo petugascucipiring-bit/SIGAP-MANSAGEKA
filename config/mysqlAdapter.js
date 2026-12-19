@@ -9,6 +9,7 @@ const {
   getTodayDateString,
   formatDateValue,
 } = require('./previewAdapter');
+const { resolveDirectWaliKelasSource } = require('../utils/accessScope');
 
 function createMysqlAdapter() {
   const pool = mysql.createPool({
@@ -995,7 +996,19 @@ function createMysqlAdapter() {
       }
       return { savedCount: records.length, date: targetDate };
     },
-    async getAttendanceRecap({ scope, classId, allowedClassIds, assignmentId, periodType, date, month, semester, academicYear }) {
+    async getAttendanceRecap({
+      scope,
+      classId,
+      allowedClassIds,
+      allowedWaliClassIds,
+      restrictMapelToAssignmentIds,
+      assignmentId,
+      periodType,
+      date,
+      month,
+      semester,
+      academicYear,
+    }) {
       const settings = await this.getSettings();
       const yr = academicYear || settings.active_academic_year;
       const sem = semester || settings.active_semester;
@@ -1017,6 +1030,48 @@ function createMysqlAdapter() {
       if (scope && scope !== 'ALL') {
         joinConds.push('ar.attendance_scope = ?');
         params.push(scope);
+      }
+      if (Array.isArray(allowedWaliClassIds)) {
+        const cleanWaliIds = allowedWaliClassIds
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n > 0);
+        if (cleanWaliIds.length === 0) {
+          joinConds.push("ar.attendance_scope <> 'WALI_KELAS'");
+        } else {
+          const ph = cleanWaliIds.map(() => '?').join(', ');
+          joinConds.push(`(ar.attendance_scope <> 'WALI_KELAS' OR s.class_id IN (${ph}))`);
+          params.push(...cleanWaliIds);
+        }
+      }
+      if (restrictMapelToAssignmentIds && typeof restrictMapelToAssignmentIds === 'object') {
+        const cleanAssign = Array.isArray(restrictMapelToAssignmentIds.assignmentIds)
+          ? restrictMapelToAssignmentIds.assignmentIds
+              .map(Number)
+              .filter((n) => Number.isInteger(n) && n > 0)
+          : [];
+        const cleanExempt = Array.isArray(restrictMapelToAssignmentIds.exemptClassIds)
+          ? restrictMapelToAssignmentIds.exemptClassIds
+              .map(Number)
+              .filter((n) => Number.isInteger(n) && n > 0)
+          : [];
+        const mapelParts = [];
+        if (cleanExempt.length > 0) {
+          const ph = cleanExempt.map(() => '?').join(', ');
+          mapelParts.push(`s.class_id IN (${ph})`);
+          params.push(...cleanExempt);
+        }
+        if (cleanAssign.length > 0) {
+          const ph = cleanAssign.map(() => '?').join(', ');
+          mapelParts.push(
+            `ar.session_id IN (SELECT ss.id FROM subject_sessions ss WHERE ss.assignment_id IN (${ph}))`
+          );
+          params.push(...cleanAssign);
+        }
+        if (mapelParts.length === 0) {
+          joinConds.push("ar.attendance_scope <> 'GURU_MAPEL'");
+        } else {
+          joinConds.push(`(ar.attendance_scope <> 'GURU_MAPEL' OR ${mapelParts.join(' OR ')})`);
+        }
       }
       if (Number.isInteger(parsedAssignmentId) && parsedAssignmentId > 0 && (!scope || scope === 'GURU_MAPEL')) {
         joinConds.push(
@@ -1408,11 +1463,18 @@ function createMysqlAdapter() {
       );
       const [minuteRows] = await pool.execute('SELECT * FROM coaching_minutes ORDER BY id DESC');
       const [userRows] = await pool.execute('SELECT id, full_name FROM users');
-      const [mapelRoleRows] = await pool.execute(
-        "SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.code = 'GURU_MAPEL'"
+      const [roleRows] = await pool.execute(
+        "SELECT ur.user_id, r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.code IN ('GURU_MAPEL', 'WALI_KELAS', 'GURU_BK', 'KEPALA_MADRASAH')"
       );
       const userNameMap = new Map(userRows.map((u) => [Number(u.id), u.full_name]));
-      const mapelUserSet = new Set(mapelRoleRows.map((r) => Number(r.user_id)));
+      const userRolesMap = new Map();
+      const mapelUserSet = new Set();
+      roleRows.forEach((rr) => {
+        const uid = Number(rr.user_id);
+        if (!userRolesMap.has(uid)) userRolesMap.set(uid, []);
+        userRolesMap.get(uid).push(rr.code);
+        if (rr.code === 'GURU_MAPEL') mapelUserSet.add(uid);
+      });
 
       const minByCase = new Map();
       const minAscByCase = new Map();
@@ -1447,8 +1509,19 @@ function createMysqlAdapter() {
       return rows.map((r) => {
         const mins = minByCase.get(r.id) || [];
         const minsAsc = minAscByCase.get(r.id) || [];
+        const homeroomId = r.homeroom_teacher_id ? Number(r.homeroom_teacher_id) : null;
+        const hasAnyMapelMinute = minsAsc.some((m) => m.stage === 'GURU_MAPEL');
+        const reporterRoles = r.reported_by ? userRolesMap.get(Number(r.reported_by)) || [] : [];
+        const directWaliSource =
+          r.current_stage !== 'GURU_MAPEL' &&
+          Number(r.mapel_count || 0) === 0 &&
+          !hasAnyMapelMinute &&
+          r.reported_by
+            ? resolveDirectWaliKelasSource(reporterRoles, r.reported_by, homeroomId)
+            : null;
+        const directToWaliKelas = Boolean(directWaliSource);
         const stage1WithHandler = minsAsc.find((m) => m.stage === 'GURU_MAPEL' && m.handler_id);
-        const stage1OwnerId = resolveMysqlStage1Owner(r);
+        const stage1OwnerId = directToWaliKelas ? null : resolveMysqlStage1Owner(r);
         const stage1OwnerName = stage1OwnerId
           ? userNameMap.get(stage1OwnerId) ||
             (stage1WithHandler && stage1WithHandler.handler_name) ||
@@ -1462,13 +1535,15 @@ function createMysqlAdapter() {
         const ownerKey = Number(r.student_id) + ':' + (stage1OwnerId !== null ? stage1OwnerId : 'unassigned');
         return {
           ...r,
-          homeroom_teacher_id: r.homeroom_teacher_id ? Number(r.homeroom_teacher_id) : null,
+          homeroom_teacher_id: homeroomId,
           homeroom_teacher_name: r.homeroom_teacher_name || null,
           stage1_owner_id: stage1OwnerId,
           stage1_owner_name: stage1OwnerName,
           occurred_on: formatDateValue(r.occurred_on),
           student_mapel_active_count: activeMapelMap.get(ownerKey) || Number(r.mapel_count || 0),
           delegated_from_mapel: Boolean(mapelDelMin),
+          direct_to_walikelas: directToWaliKelas,
+          direct_walikelas_source: directWaliSource,
           delegated_from_walikelas: Boolean(waliDelMin),
           delegated_from_bk: Boolean(bkDelMin),
           mapel_delegation_minute: mapelDelMin
@@ -1611,7 +1686,25 @@ function createMysqlAdapter() {
           escalatedTo = 'WALI_KELAS';
         }
       } else if (stage === 'WALI_KELAS') {
-        if (!caseMinutes.some((m) => m.stage === 'GURU_MAPEL' && m.escalated_to === 'WALI_KELAS')) {
+        const hasMapelDelegation = caseMinutes.some(
+          (m) => m.stage === 'GURU_MAPEL' && m.escalated_to === 'WALI_KELAS'
+        );
+        let isDirectToWaliKelas = false;
+        if (
+          !hasMapelDelegation &&
+          !caseMinutes.some((m) => m.stage === 'GURU_MAPEL') &&
+          Number(vc.mapel_count || 0) === 0 &&
+          vc.reported_by
+        ) {
+          const [repRoleRows] = await pool.execute(
+            'SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ?',
+            [Number(vc.reported_by)]
+          );
+          const repRoles = repRoleRows.map((x) => x.code);
+          const homeroomId = vc.homeroom_teacher_id ? Number(vc.homeroom_teacher_id) : null;
+          isDirectToWaliKelas = Boolean(resolveDirectWaliKelasSource(repRoles, vc.reported_by, homeroomId));
+        }
+        if (!hasMapelDelegation && !isDirectToWaliKelas) {
           const err = new Error('Wali Kelas belum dapat menangani karena belum ada pelimpahan dari Guru Mapel.');
           err.statusCode = 403;
           throw err;

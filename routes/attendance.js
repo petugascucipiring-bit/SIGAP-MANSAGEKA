@@ -9,7 +9,7 @@ const {
 } = require('../utils/schedule');
 const {
   resolveUserClassScope,
-  canAccessAttendanceAssignment,
+  evaluateAttendanceRecapAccess,
 } = require('../utils/accessScope');
 
 const VALID_SCOPES = ['WALI_KELAS', 'GURU_MAPEL'];
@@ -286,7 +286,6 @@ function createAttendanceRouter(db, authMiddleware) {
       const periodType = String(req.query.periodType || 'BULANAN').toUpperCase();
       const classId = req.query.classId ? Number(req.query.classId) : undefined;
       const assignmentId = req.query.assignmentId ? Number(req.query.assignmentId) : undefined;
-      const userScope = await resolveUserClassScope(db, req.user);
 
       if (classId && (!Number.isInteger(classId) || classId <= 0)) {
         return res.status(400).json({ error: 'ID kelas tidak valid.' });
@@ -294,27 +293,31 @@ function createAttendanceRouter(db, authMiddleware) {
       if (assignmentId && (!Number.isInteger(assignmentId) || assignmentId <= 0)) {
         return res.status(400).json({ error: 'ID jadwal mata pelajaran tidak valid.' });
       }
-      if (!userScope.all && classId && !userScope.classIds.has(classId)) {
-        return res.status(403).json({
-          error: 'Anda hanya dapat melihat rekap absensi pada kelas yang Anda ajar/ampu.',
-        });
+
+      const [userScope, assignment] = await Promise.all([
+        resolveUserClassScope(db, req.user),
+        assignmentId ? db.findTeachingAssignmentById(assignmentId) : Promise.resolve(null),
+      ]);
+
+      if (assignmentId && !assignment) {
+        return res.status(404).json({ error: 'Jadwal mata pelajaran tidak ditemukan.' });
       }
-      if (assignmentId) {
-        const assignment = await db.findTeachingAssignmentById(assignmentId);
-        if (!assignment) {
-          return res.status(404).json({ error: 'Jadwal mata pelajaran tidak ditemukan.' });
-        }
-        if (!canAccessAttendanceAssignment(userScope, req.user, assignment)) {
-          return res.status(403).json({
-            error: 'Anda tidak memiliki akses ke rekap absensi jadwal mata pelajaran tersebut.',
-          });
-        }
+
+      const recapAccess = evaluateAttendanceRecapAccess(userScope, req.user, {
+        requestedScope: req.query.scope,
+        classId,
+        assignment,
+      });
+      if (!recapAccess.allowed) {
+        return res.status(recapAccess.status || 403).json({ error: recapAccess.error });
       }
 
       const recap = await db.getAttendanceRecap({
-        scope: req.query.scope || 'ALL',
+        scope: recapAccess.effectiveScope,
         classId,
-        allowedClassIds: userScope.all ? undefined : Array.from(userScope.classIds),
+        allowedClassIds: recapAccess.allowedClassIds,
+        allowedWaliClassIds: recapAccess.allowedWaliClassIds,
+        restrictMapelToAssignmentIds: recapAccess.restrictMapelToAssignmentIds,
         assignmentId,
         periodType,
         date: req.query.date || getWibTodayDateString(),
@@ -333,7 +336,6 @@ function createAttendanceRouter(db, authMiddleware) {
     try {
       const format = String(req.params.format || 'xlsx').toLowerCase();
       const periodType = String(req.query.periodType || 'BULANAN').toUpperCase();
-      const scope = String(req.query.scope || 'ALL').toUpperCase();
       const classId = req.query.classId ? Number(req.query.classId) : undefined;
       const assignmentId = req.query.assignmentId ? Number(req.query.assignmentId) : undefined;
       const targetDate = String(req.query.date || getWibTodayDateString()).slice(0, 10);
@@ -350,27 +352,27 @@ function createAttendanceRouter(db, authMiddleware) {
         assignmentId ? db.findTeachingAssignmentById(assignmentId) : Promise.resolve(null),
       ]);
 
-      if (!userScope.all && classId && !userScope.classIds.has(classId)) {
-        return res.status(403).json({
-          error: 'Anda hanya dapat mengekspor rekap absensi pada kelas yang Anda ajar/ampu.',
-        });
+      if (assignmentId && !assignment) {
+        return res.status(404).json({ error: 'Jadwal mata pelajaran tidak ditemukan.' });
       }
-      if (assignmentId) {
-        if (!assignment) {
-          return res.status(404).json({ error: 'Jadwal mata pelajaran tidak ditemukan.' });
-        }
-        if (!canAccessAttendanceAssignment(userScope, req.user, assignment)) {
-          return res.status(403).json({
-            error: 'Anda tidak memiliki akses untuk mengekspor rekap absensi jadwal tersebut.',
-          });
-        }
+
+      const recapAccess = evaluateAttendanceRecapAccess(userScope, req.user, {
+        requestedScope: req.query.scope,
+        classId,
+        assignment,
+      });
+      if (!recapAccess.allowed) {
+        return res.status(recapAccess.status || 403).json({ error: recapAccess.error });
       }
+      const scope = recapAccess.effectiveScope;
 
       const [recap, settings, classes] = await Promise.all([
         db.getAttendanceRecap({
           scope,
           classId,
-          allowedClassIds: userScope.all ? undefined : Array.from(userScope.classIds),
+          allowedClassIds: recapAccess.allowedClassIds,
+          allowedWaliClassIds: recapAccess.allowedWaliClassIds,
+          restrictMapelToAssignmentIds: recapAccess.restrictMapelToAssignmentIds,
           assignmentId,
           periodType,
           date: targetDate,

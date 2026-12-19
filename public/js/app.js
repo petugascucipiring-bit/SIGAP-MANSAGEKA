@@ -506,7 +506,8 @@
       return true;
     }
     if (c.current_stage === 'WALI_KELAS') {
-      if (!hasRole('WALI_KELAS') || !Boolean(c.delegated_from_mapel) || Number(c.walikelas_count || 0) >= 3) {
+      const stage2Unlocked = Boolean(c.delegated_from_mapel || c.direct_to_walikelas);
+      if (!hasRole('WALI_KELAS') || !stage2Unlocked || Number(c.walikelas_count || 0) >= 3) {
         return false;
       }
       if (c.homeroom_teacher_id && Number(c.homeroom_teacher_id) !== uid) return false;
@@ -587,7 +588,7 @@
         : 'Belum dilimpahkan Guru Mapel — Wali Kelas/BK/Kepmad belum dapat menangani';
     }
     if (c.current_stage === 'WALI_KELAS') {
-      if (!c.delegated_from_mapel) {
+      if (!c.delegated_from_mapel && !c.direct_to_walikelas) {
         return 'Wali Kelas belum dapat menangani sebelum pelimpahan dari Guru Mapel';
       }
       if (c.homeroom_teacher_id && uid !== null && Number(c.homeroom_teacher_id) !== uid) {
@@ -674,18 +675,46 @@
     };
   }
 
+  function isCaseHandledByCurrentUser(c) {
+    if (!state.user || !c) return false;
+    const uid = Number(state.user.id);
+    if (!Number.isInteger(uid) || uid <= 0) return false;
+    const inMinutes =
+      Array.isArray(c.minutes) &&
+      c.minutes.some(function (m) {
+        return Number(m.handler_id) === uid;
+      });
+    return (
+      Number(c.stage1_owner_id) === uid ||
+      Number(c.reported_by) === uid ||
+      inMinutes
+    );
+  }
+
+  function isPureGuruMapelClient() {
+    return (
+      hasRole('GURU_MAPEL') &&
+      !hasRole('ADMIN') &&
+      !hasRole('KEPALA_MADRASAH') &&
+      !hasRole('WALI_KELAS') &&
+      !hasRole('GURU_BK')
+    );
+  }
+
   /**
    * Cakupan cetak Rekapitulasi Riwayat Pembinaan Berjenjang Per Siswa:
    * - ADMIN & KEPALA_MADRASAH: semua kelas.
    * - WALI_KELAS: khusus kelas perwaliannya (homeroom_teacher_id === user.id).
    * - GURU_BK: khusus kelas/jenjang tempat ia bertugas BK (assigned_class_ids).
-   * - GURU_MAPEL murni: tidak memiliki akses cetak rekap per siswa.
+   * - GURU_MAPEL: khusus siswa yang pernah ia tangani (baik penanganan selesai maupun dilimpahkan ke atas).
    */
   function getStudentCoachingRecapScope() {
     if (!state.user) {
       return {
         allowed: false,
         all: false,
+        isMapel: false,
+        isMapelOnly: false,
         classIds: new Set(),
         homeroomClassIds: new Set(),
         bkClassIds: new Set(),
@@ -699,6 +728,8 @@
       return {
         allowed: true,
         all: true,
+        isMapel: false,
+        isMapelOnly: false,
         classIds: null,
         homeroomClassIds: new Set(),
         bkClassIds: new Set(),
@@ -710,10 +741,13 @@
 
     const isWali = roles.includes('WALI_KELAS');
     const isBk = roles.includes('GURU_BK');
-    if (!isWali && !isBk) {
+    const isMapel = roles.includes('GURU_MAPEL');
+    if (!isWali && !isBk && !isMapel) {
       return {
         allowed: false,
         all: false,
+        isMapel: false,
+        isMapelOnly: false,
         classIds: new Set(),
         homeroomClassIds: new Set(),
         bkClassIds: new Set(),
@@ -748,24 +782,35 @@
       });
     }
 
+    const isMapelOnly = isMapel && !isWali && !isBk;
     const allowedClasses = state.classes.filter((c) => allowedIds.has(Number(c.id)));
     const classNames = allowedClasses.map((c) => c.name);
     const gradeLevels = Array.from(
       new Set(allowedClasses.map((c) => c.grade_level).filter(Boolean))
     );
-    const roleNote =
-      isWali && isBk
-        ? 'Khusus Kelas Perwalian & Kelas/Jenjang Tugas BK'
-        : isWali
-        ? 'Khusus Kelas Perwalian Anda'
-        : 'Khusus Kelas / Jenjang Tugas BK Anda';
+    const roleNote = isMapelOnly
+      ? 'Khusus Siswa yang Anda Tangani'
+      : isWali && isBk
+      ? 'Kelas Perwalian, Tugas BK' + (isMapel ? ' & Siswa Ditangani' : '')
+      : isWali
+      ? isMapel
+        ? 'Kelas Perwalian & Siswa yang Anda Tangani'
+        : 'Khusus Kelas Perwalian Anda'
+      : isMapel
+      ? 'Kelas Tugas BK & Siswa yang Anda Tangani'
+      : 'Khusus Kelas / Jenjang Tugas BK Anda';
 
-    const label = classNames.length
+    const label = isMapelOnly
+      ? 'Hanya siswa yang Anda tangani (penanganan selesai maupun dilimpahkan ke atas)'
+      : classNames.length
       ? classNames.length +
         ' kelas (' +
         classNames.join(', ') +
         ')' +
-        (isBk && gradeLevels.length ? ' · Jenjang ' + gradeLevels.join(', ') : '')
+        (isBk && gradeLevels.length ? ' · Jenjang ' + gradeLevels.join(', ') : '') +
+        (isMapel ? ' + siswa yang Anda tangani sebagai Guru Mapel' : '')
+      : isMapel
+      ? 'Siswa yang Anda tangani sebagai Guru Mapel'
       : isWali && !isBk
       ? 'Belum ada kelas perwalian yang ditetapkan pada akun Anda'
       : 'Belum ada kelas/jenjang tugas BK yang ditetapkan pada akun Anda';
@@ -773,6 +818,8 @@
     return {
       allowed: true,
       all: false,
+      isMapel,
+      isMapelOnly,
       classIds: allowedIds,
       homeroomClassIds,
       bkClassIds,
@@ -787,6 +834,12 @@
     if (!scope.allowed) return false;
     if (scope.all) return true;
     return scope.classIds && scope.classIds.has(Number(classId));
+  }
+
+  function canPrintStudentCoachingHistoryForCase(c) {
+    if (!c) return false;
+    if (canPrintStudentCoachingHistoryForClass(c.class_id)) return true;
+    return hasRole('GURU_MAPEL') && isCaseHandledByCurrentUser(c);
   }
 
   function getUserClassScopeInfo() {
@@ -885,7 +938,7 @@
       myAssignments.forEach((a) => {
         const cid = Number(a.class_id);
         if (Number.isInteger(cid) && cid > 0) {
-          bkClassIds.add(cid);
+          taughtClassIds.add(cid);
           classIds.add(cid);
         }
       });
@@ -1113,7 +1166,7 @@
     const canInputGrades = !isAdmin && hasRole('GURU_MAPEL');
     const canViewSubjectGradeRecap = isAdmin || hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
     const isPureBkGrades = !isAdmin && hasRole('GURU_BK') && !hasAnyRole(['GURU_MAPEL', 'WALI_KELAS']);
-    const canPrintStudentCoachingRecap = isAdmin || hasAnyRole(['WALI_KELAS', 'GURU_BK', 'KEPALA_MADRASAH']);
+    const canPrintStudentCoachingRecap = isAdmin || hasAnyRole(['GURU_MAPEL', 'WALI_KELAS', 'GURU_BK', 'KEPALA_MADRASAH']);
 
     const guideBtn = document.getElementById('btn-admin-guide');
     if (guideBtn) {
@@ -1219,6 +1272,7 @@
       state.att.tab = 'daily';
       state.att.scope = hasRole('WALI_KELAS') ? 'WALI_KELAS' : 'GURU_MAPEL';
       state.att.recapPeriod = 'BULANAN';
+      state.att.recapScope = hasAnyRole(['WALI_KELAS', 'GURU_BK']) ? 'ALL' : 'GURU_MAPEL';
     } else {
       state.att.tab = 'recap';
       state.att.recapPeriod = isAdmin ? 'BULANAN' : 'HARIAN';
@@ -1592,6 +1646,14 @@
       nvClassEl.addEventListener('change', function (e) {
         const stuEl = document.getElementById('nv-student');
         if (stuEl) stuEl.innerHTML = activeStudentOptions(e.target.value, null);
+        syncNewViolationStageHint();
+      });
+    }
+
+    const nvStudentEl = document.getElementById('nv-student');
+    if (nvStudentEl) {
+      nvStudentEl.addEventListener('change', function () {
+        syncNewViolationStageHint();
       });
     }
 
@@ -1654,7 +1716,7 @@
         return;
       }
       try {
-        await api.request('/coaching/cases', {
+        const res = await api.request('/coaching/cases', {
           method: 'POST',
           body: {
             student_id: studentId,
@@ -1667,7 +1729,28 @@
           },
         });
         bootstrap.Modal.getInstance(document.getElementById('modalNewViolation')).hide();
-        showToast('Kasus pelanggaran dicatat di Tahap 1 (Guru Mapel).', 'success');
+        const createdStage = res && res.caseData ? res.caseData.current_stage : 'GURU_MAPEL';
+        const directSource = res && res.direct_walikelas_source ? res.direct_walikelas_source : null;
+        if (createdStage === 'WALI_KELAS') {
+          if (directSource === 'KEPALA_MADRASAH') {
+            showToast(
+              'Kasus pelanggaran dicatat oleh Kepala Madrasah dan otomatis dilimpahkan ke Tahap 2 (Wali Kelas).',
+              'success'
+            );
+          } else if (directSource === 'GURU_BK') {
+            showToast(
+              'Kasus pelanggaran dicatat oleh Guru BK dan otomatis dilimpahkan ke Tahap 2 (Wali Kelas).',
+              'success'
+            );
+          } else {
+            showToast(
+              'Kasus pelanggaran siswa kelas perwalian dicatat langsung pada Tahap 2 (Wali Kelas).',
+              'success'
+            );
+          }
+        } else {
+          showToast('Kasus pelanggaran dicatat di Tahap 1 (Guru Mapel).', 'success');
+        }
         renderCurrentView();
       } catch (err) {
         showToast(err.message, 'danger');
@@ -3011,9 +3094,29 @@
     }
 
     const attScopeInfo = getUserClassScopeInfo();
+    const waliRecapClassIdSet = new Set();
+    if (!attScopeInfo.all) {
+      if (hasRole('WALI_KELAS')) {
+        attScopeInfo.homeroomClassIds.forEach(function (cid) {
+          waliRecapClassIdSet.add(cid);
+        });
+      }
+      if (hasRole('GURU_BK')) {
+        attScopeInfo.bkClassIds.forEach(function (cid) {
+          waliRecapClassIdSet.add(cid);
+        });
+      }
+    }
+    const canViewWaliAttRecap = attScopeInfo.all || waliRecapClassIdSet.size > 0;
+    if (!canViewWaliAttRecap) {
+      state.att.recapScope = 'GURU_MAPEL';
+    }
+
     const recapAllowedClasses = attScopeInfo.all
       ? state.classes
-      : state.classes.filter((c) => attScopeInfo.classIds.has(Number(c.id)));
+      : state.att.recapScope === 'WALI_KELAS'
+        ? state.classes.filter((c) => waliRecapClassIdSet.has(Number(c.id)))
+        : state.classes.filter((c) => attScopeInfo.classIds.has(Number(c.id)));
     if (
       state.att.recapClassId &&
       !recapAllowedClasses.some((c) => String(c.id) === String(state.att.recapClassId))
@@ -3456,6 +3559,23 @@
             : 'Belum ada rekaman absensi pada periode ini.') +
           '</td></tr>';
 
+      const recapNoticeLabel =
+        !attScopeInfo.all && !canViewWaliAttRecap
+          ? 'Khusus Absensi Guru Mapel (' +
+            (recapAllowedClasses.length
+              ? recapAllowedClasses.map((c) => c.name).join(', ')
+              : 'belum ada kelas diajar') +
+            ') — Rekap absensi Wali Kelas tidak tersedia pada akun tanpa tugas Wali Kelas.'
+          : !attScopeInfo.all && hasRole('GURU_MAPEL') && hasRole('WALI_KELAS')
+            ? state.att.recapScope === 'WALI_KELAS'
+              ? 'Rekap Absensi Wali Kelas (Khusus Kelas Perwalian Anda: ' +
+                (recapAllowedClasses.length ? recapAllowedClasses.map((c) => c.name).join(', ') : '-') +
+                ')'
+              : 'Mapel yang Anda ajarkan & Kelas Perwalian Anda (' +
+                (recapAllowedClasses.length ? recapAllowedClasses.map((c) => c.name).join(', ') : '-') +
+                ')'
+            : attScopeInfo.label;
+
       const readOnlyRecapNotice = !canInputDailyAtt
         ? '<div class="alert alert-info py-2 px-3 small mb-3"><i class="bi bi-eye me-1"></i>' +
           (hasRole('ADMIN')
@@ -3467,15 +3587,23 @@
                 '</strong>.') +
           '</div>'
         : '<div class="alert alert-light border py-2 px-3 small mb-3 text-secondary"><i class="bi bi-funnel me-1 text-success"></i><strong>Cakupan Rekap Absensi Anda:</strong> ' +
-          esc(attScopeInfo.label) +
+          esc(recapNoticeLabel) +
           '</div>';
+
+      const recapScopeOptionsHtml = canViewWaliAttRecap
+        ? '        <option value="ALL"' + (state.att.recapScope === 'ALL' ? ' selected' : '') + '>Semua Jenis Absensi</option>' +
+          '        <option value="WALI_KELAS"' + (state.att.recapScope === 'WALI_KELAS' ? ' selected' : '') + '>Wali Kelas</option>' +
+          '        <option value="GURU_MAPEL"' + (state.att.recapScope === 'GURU_MAPEL' ? ' selected' : '') + '>Guru Mapel</option>'
+        : '        <option value="GURU_MAPEL" selected>Guru Mapel</option>';
 
       const recapClassSelectHtml =
         recapAllowedClasses.length > 0
           ? '<option value="">' +
             (attScopeInfo.all
               ? 'Semua Kelas'
-              : 'Semua Kelas Ampuan (' + recapAllowedClasses.length + ')') +
+              : state.att.recapScope === 'WALI_KELAS' && hasRole('WALI_KELAS') && !hasRole('GURU_BK')
+                ? 'Semua Kelas Perwalian (' + recapAllowedClasses.length + ')'
+                : 'Semua Kelas Ampuan (' + recapAllowedClasses.length + ')') +
             '</option>' +
             recapClassOpts
           : '<option value="">Belum ada kelas ampuan</option>';
@@ -3492,9 +3620,7 @@
         '  <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">' +
         '    <div class="d-flex flex-wrap align-items-center gap-2">' +
         '      <select id="recap-scope" class="form-select form-select-sm" style="width:auto;">' +
-        '        <option value="ALL"' + (state.att.recapScope === 'ALL' ? ' selected' : '') + '>Semua Jenis Absensi</option>' +
-        '        <option value="WALI_KELAS"' + (state.att.recapScope === 'WALI_KELAS' ? ' selected' : '') + '>Wali Kelas</option>' +
-        '        <option value="GURU_MAPEL"' + (state.att.recapScope === 'GURU_MAPEL' ? ' selected' : '') + '>Guru Mapel</option>' +
+        recapScopeOptionsHtml +
         '      </select>' +
         (state.att.recapScope === 'GURU_MAPEL'
           ? '<select id="recap-assign" class="form-select form-select-sm" style="width:auto;">' + recapAssignOpts + '</select>'
@@ -3745,6 +3871,10 @@
 
       container.querySelectorAll('.btn-att-exp').forEach(function (btn) {
         btn.addEventListener('click', function () {
+          if (!attScopeInfo.all && recapAllowedClasses.length === 0) {
+            showToast('Belum ada kelas dalam cakupan rekap absensi Anda untuk diekspor.', 'warning');
+            return;
+          }
           const fmt = btn.getAttribute('data-fmt');
           const rq =
             'scope=' +
@@ -3769,6 +3899,10 @@
       });
 
       document.getElementById('btn-att-print').addEventListener('click', function () {
+        if (!attScopeInfo.all && recapAllowedClasses.length === 0) {
+          showToast('Belum ada kelas dalam cakupan rekap absensi Anda untuk dicetak.', 'warning');
+          return;
+        }
         const clsObj = state.classes.find((c) => String(c.id) === String(state.att.recapClassId));
         const assignObj = state.assignments.find((a) => String(a.id) === String(state.att.recapAssignmentId));
         const periodTxt =
@@ -3994,9 +4128,19 @@
       );
       clsListForUi = state.classes.filter((c) => taughtClassIdsForSubj.has(String(c.id)));
     } else if (tab === 'class_recap') {
-      clsListForUi = gradeScope.all
-        ? state.classes
-        : state.classes.filter((c) => gradeScope.classIds.has(Number(c.id)));
+      if (gradeScope.all) {
+        clsListForUi = state.classes;
+      } else if (isWaliKelas) {
+        const waliClassRecapIds = new Set(gradeScope.homeroomClassIds || []);
+        if (isGuruBk && gradeScope.bkClassIds) {
+          gradeScope.bkClassIds.forEach(function (cid) {
+            waliClassRecapIds.add(cid);
+          });
+        }
+        clsListForUi = state.classes.filter((c) => waliClassRecapIds.has(Number(c.id)));
+      } else {
+        clsListForUi = state.classes.filter((c) => gradeScope.classIds.has(Number(c.id)));
+      }
       if (clsListForUi.length > 0) {
         if (!clsListForUi.some((c) => String(c.id) === String(state.grades.classId))) {
           const homeroomFirst = clsListForUi.find((c) => gradeScope.homeroomClassIds.has(Number(c.id)));
@@ -4544,8 +4688,18 @@
           esc(gradeScope.label) +
           '</strong>.</div>'
         : tab !== 'input'
-          ? '<div class="alert alert-light border py-2 px-3 small mb-3 text-secondary"><i class="bi bi-funnel me-1 text-success"></i><strong>Cakupan Kelas Rekap Nilai Anda:</strong> ' +
-            esc(clsListForUi.length ? clsListForUi.map((c) => c.name).join(', ') : 'Belum ada kelas yang ditugaskan kepada Anda') +
+          ? '<div class="alert alert-light border py-2 px-3 small mb-3 text-secondary"><i class="bi bi-funnel me-1 text-success"></i><strong>' +
+            (tab === 'class_recap' && isWaliKelas
+              ? 'Cakupan Rekap Lintas Mapel Kelas (Khusus Kelas Perwalian Anda):'
+              : 'Cakupan Kelas Rekap Nilai Anda:') +
+            '</strong> ' +
+            esc(
+              clsListForUi.length
+                ? clsListForUi.map((c) => c.name).join(', ')
+                : tab === 'class_recap' && isWaliKelas
+                  ? 'Belum ada kelas perwalian yang ditetapkan pada akun Anda'
+                  : 'Belum ada kelas yang ditugaskan kepada Anda'
+            ) +
             '</div>'
           : '';
 
@@ -5013,13 +5167,20 @@
       steps
         .map(function (st, idx) {
           const isCurrent = c.current_stage === st.code;
-          const isDone = curIdx > idx || c.current_stage === 'SELESAI';
-          const cls = isCurrent
+          const isSkippedStage1 = st.code === 'GURU_MAPEL' && Boolean(c.direct_to_walikelas);
+          const isDone = !isSkippedStage1 && (curIdx > idx || c.current_stage === 'SELESAI');
+          const cls = isSkippedStage1
+            ? 'text-secondary text-decoration-line-through opacity-75'
+            : isCurrent
             ? 'text-success fw-bold'
             : isDone
             ? 'text-slate-900 fw-semibold'
             : 'text-secondary';
-          const suffix = st.max > 1 ? ' (' + esc(st.count) + '/' + st.max + ')' : '';
+          const suffix = isSkippedStage1
+            ? ' (Langsung Tahap 2)'
+            : st.max > 1
+            ? ' (' + esc(st.count) + '/' + st.max + ')'
+            : '';
           return (
             '<span class="' + cls + '">' + esc(st.label) + suffix + '</span>' +
             (idx < steps.length - 1 ? '<span class="text-secondary" aria-hidden="true">→</span>' : '')
@@ -5263,6 +5424,17 @@
                     '<div class="small text-success mt-1"><i class="bi bi-check-circle me-1"></i>Pelimpahan resmi dari Guru Mapel tercatat' +
                     (dm && dm.document_number ? ' (' + esc(dm.document_number) + ' · ' + esc(dm.action_date) + ')' : '') +
                     ' — Wali Kelas dapat menangani.</div>';
+                } else if (c.direct_to_walikelas) {
+                  const srcLabel =
+                    c.direct_walikelas_source === 'KEPALA_MADRASAH'
+                      ? 'Pelimpahan otomatis dari pencatatan Kepala Madrasah'
+                      : c.direct_walikelas_source === 'GURU_BK'
+                      ? 'Pelimpahan otomatis dari pencatatan Guru BK'
+                      : 'Pencatatan langsung oleh Wali Kelas pada siswa kelas perwaliannya';
+                  delegationNote =
+                    '<div class="small text-success mt-1"><i class="bi bi-check-circle me-1"></i>' +
+                    esc(srcLabel) +
+                    ' (' + esc(c.reporter_name || 'Petugas') + ') — langsung masuk penanganan Tahap 2 (Wali Kelas).</div>';
                 } else {
                   delegationNote =
                     '<div class="small text-danger mt-1"><i class="bi bi-lock me-1"></i>Terkunci: Belum tercatat pelimpahan resmi dari Guru Mapel — Wali Kelas belum dapat menangani.</div>';
@@ -5319,6 +5491,8 @@
                 }
               }
 
+              const isPureMapelNow = isPureGuruMapelClient();
+              const canPrintBaForCase = !isPureMapelNow || isCaseHandledByCurrentUser(c);
               const minHtml = (c.minutes || [])
                 .map(function (m) {
                   return (
@@ -5327,17 +5501,19 @@
                     '    <div class="fw-semibold">' + esc(m.document_number) + ' · ' + esc(STAGE_LABELS[m.stage] || m.stage) + ' (Ke-' + esc(m.handling_sequence) + ') · <span class="font-mono">' + esc(m.action_date) + '</span></div>' +
                     '    <div class="text-secondary">' + esc(m.summary) + (m.handler_name ? ' — Petugas: ' + esc(m.handler_name) : '') + '</div>' +
                     '  </div>' +
-                    '  <div class="d-flex flex-wrap gap-1 flex-shrink-0">' +
-                    '    <button type="button" class="btn btn-sm btn-light border btn-preview-ba" data-cid="' + c.id + '" data-mid="' + m.id + '"><i class="bi bi-eye me-1"></i>Pratinjau</button>' +
-                    '    <button type="button" class="btn btn-sm btn-light border btn-dl-ba" data-mid="' + m.id + '" data-fmt="docx" data-doc="' + esc(m.document_number) + '">Word</button>' +
-                    '    <button type="button" class="btn btn-sm btn-light border btn-dl-ba" data-mid="' + m.id + '" data-fmt="pdf" data-doc="' + esc(m.document_number) + '">PDF</button>' +
-                    '  </div>' +
+                    (canPrintBaForCase
+                      ? '  <div class="d-flex flex-wrap gap-1 flex-shrink-0">' +
+                        '    <button type="button" class="btn btn-sm btn-light border btn-preview-ba" data-cid="' + c.id + '" data-mid="' + m.id + '"><i class="bi bi-eye me-1"></i>Pratinjau</button>' +
+                        '    <button type="button" class="btn btn-sm btn-light border btn-dl-ba" data-mid="' + m.id + '" data-fmt="docx" data-doc="' + esc(m.document_number) + '">Word</button>' +
+                        '    <button type="button" class="btn btn-sm btn-light border btn-dl-ba" data-mid="' + m.id + '" data-fmt="pdf" data-doc="' + esc(m.document_number) + '">PDF</button>' +
+                        '  </div>'
+                      : '') +
                     '</div>'
                   );
                 })
                 .join('');
 
-              const canPrintHistory = canPrintStudentCoachingHistoryForClass(c.class_id);
+              const canPrintHistory = canPrintStudentCoachingHistoryForCase(c);
               const printHistoryBtn = canPrintHistory
                 ? '<button type="button" class="btn btn-sm btn-light border btn-print-student-history text-nowrap" data-sid="' +
                   c.student_id +
@@ -5571,14 +5747,55 @@
         '  <div class="table-responsive"><table class="table table-sigap"><thead><tr><th>Tanggal</th><th>Siswa</th><th>Tingkat</th><th>Kejuaraan &amp; Capaian</th><th>Wali Kelas</th></tr></thead><tbody>' + aRows + '</tbody></table></div>' +
         '</div>';
     } else if (tab === 'student_recap') {
-      const allowedClasses = recapScope.classes || [];
+      const handledStudentIds = new Set();
+      if (!recapScope.all && recapScope.isMapel) {
+        const mapelCasesRes = await api.request('/coaching/cases');
+        (mapelCasesRes.cases || []).forEach(function (c) {
+          if (isCaseHandledByCurrentUser(c)) {
+            const sid = Number(c.student_id);
+            if (Number.isInteger(sid) && sid > 0) handledStudentIds.add(sid);
+          }
+        });
+      }
+
+      const fullAccessClassIds = new Set();
+      if (!recapScope.all) {
+        (recapScope.homeroomClassIds || new Set()).forEach((cid) => fullAccessClassIds.add(cid));
+        (recapScope.bkClassIds || new Set()).forEach((cid) => fullAccessClassIds.add(cid));
+      }
+
+      const handledClassIds = new Set();
+      if (handledStudentIds.size > 0) {
+        state.students.forEach(function (st) {
+          if (handledStudentIds.has(Number(st.id))) {
+            const cid = Number(st.class_id);
+            if (Number.isInteger(cid) && cid > 0) handledClassIds.add(cid);
+          }
+        });
+      }
+
+      const allowedClasses = recapScope.all
+        ? state.classes.slice()
+        : state.classes.filter(function (c) {
+            const cid = Number(c.id);
+            return fullAccessClassIds.has(cid) || handledClassIds.has(cid);
+          });
+
       if (allowedClasses.length === 0) {
         state.coaching.recapData = null;
         bodyHtml =
           '<div class="surface-card p-5 text-center">' +
           '  <div class="mb-2 text-warning-emphasis fs-3"><i class="bi bi-exclamation-triangle"></i></div>' +
-          '  <h3 class="h6 fw-bold mb-1">Belum Ada Kelas Penugasan</h3>' +
-          '  <p class="small text-secondary mb-0">' + esc(recapScope.label || 'Hubungi Administrator untuk menetapkan kelas perwalian atau kelas/jenjang tugas BK Anda.') + '</p>' +
+          '  <h3 class="h6 fw-bold mb-1">' +
+          (recapScope.isMapelOnly ? 'Belum Ada Siswa yang Anda Tangani' : 'Belum Ada Kelas Penugasan') +
+          '</h3>' +
+          '  <p class="small text-secondary mb-0">' +
+          esc(
+            recapScope.isMapelOnly
+              ? 'Riwayat pembinaan berjenjang per siswa hanya tersedia untuk siswa yang pernah Anda tangani (baik penanganan selesai maupun penanganan yang dilimpahkan ke atas).'
+              : recapScope.label || 'Hubungi Administrator untuk menetapkan kelas perwalian atau kelas/jenjang tugas BK Anda.'
+          ) +
+          '</p>' +
           '</div>';
       } else {
         let selectedClassId = Number(state.coaching.recapClassId || 0);
@@ -5587,8 +5804,13 @@
           state.coaching.recapClassId = String(selectedClassId);
         }
 
+        const canViewAllInSelectedClass = recapScope.all || fullAccessClassIds.has(selectedClassId);
         const classStudents = state.students
-          .filter((st) => Number(st.class_id) === selectedClassId && st.status === 'AKTIF')
+          .filter(function (st) {
+            if (Number(st.class_id) !== selectedClassId) return false;
+            if (canViewAllInSelectedClass) return st.status === 'AKTIF';
+            return handledStudentIds.has(Number(st.id));
+          })
           .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || '')));
 
         let selectedStudentId = Number(state.coaching.recapStudentId || 0);
@@ -5891,10 +6113,20 @@
               '</tbody></table>'
           );
         } else {
+          const printableCases = isPureGuruMapelClient()
+            ? state.coaching.cases.filter(isCaseHandledByCurrentUser)
+            : state.coaching.cases;
+          if (isPureGuruMapelClient() && printableCases.length === 0) {
+            showToast(
+              'Belum ada riwayat pembinaan siswa yang Anda tangani untuk dicetak.',
+              'warning'
+            );
+            return;
+          }
           openPrintPreview(
             'REKAP KASUS PELANGGARAN & PEMBINAAN BERJENJANG',
             '<table class="table table-bordered table-sm" style="font-size:11px;"><thead><tr><th>No</th><th>Tanggal</th><th>NIS</th><th>Nama Siswa</th><th>Kelas</th><th>Kategori</th><th>Kriteria</th><th>Tahap</th><th>Eskalasi (M/W/BK)</th><th>Keputusan</th></tr></thead><tbody>' +
-              state.coaching.cases
+              printableCases
                 .map(
                   (c, i) =>
                     '<tr><td class="text-end">' + (i + 1) + '</td><td>' + esc(c.occurred_on) + '</td><td>' + esc(c.nis) + '</td><td>' + esc(c.student_name) + '</td><td>' + esc(c.class_name) + '</td><td>' + esc(c.severity) + '</td><td>' + esc(c.manual_criteria) + '</td><td>' + esc(STAGE_LABELS[c.current_stage] || c.current_stage) + '</td><td>' + esc(c.mapel_count + '/3 · ' + c.walikelas_count + '/3 · ' + c.bk_count + '/3') + '</td><td>' + esc(c.final_decision && c.final_decision !== 'BELUM_ADA' ? DECISION_LABELS[c.final_decision] || c.final_decision : '-') + '</td></tr>'
@@ -9379,6 +9611,52 @@
     }
   }
 
+  function syncNewViolationStageHint() {
+    const hintEl = document.getElementById('nv-stage-hint');
+    if (!hintEl || !state.user) return;
+    const uid = Number(state.user.id);
+    const stuId = Number(document.getElementById('nv-student')?.value || 0);
+    const selectedStudent = stuId
+      ? (state.students || []).find(function (s) {
+          return Number(s.id) === stuId;
+        })
+      : null;
+    const selectedClassId = selectedStudent
+      ? Number(selectedStudent.class_id)
+      : Number(document.getElementById('nv-class')?.value || 0);
+    const selectedClass = selectedClassId
+      ? (state.classes || []).find(function (c) {
+          return Number(c.id) === selectedClassId;
+        })
+      : null;
+    const isOwnHomeroom =
+      hasRole('WALI_KELAS') &&
+      selectedClass &&
+      Number(selectedClass.homeroom_teacher_id) === uid;
+
+    let msg = '';
+    if (isOwnHomeroom) {
+      msg =
+        'Siswa berada di kelas perwalian Anda (' +
+        selectedClass.name +
+        ') — pelanggaran langsung masuk pada penanganan Tahap 2 (Wali Kelas).';
+    } else if (hasRole('KEPALA_MADRASAH')) {
+      msg =
+        'Pencatatan pelanggaran oleh Kepala Madrasah secara otomatis langsung melimpah ke Tahap 2 (Wali Kelas).';
+    } else if (hasRole('GURU_BK')) {
+      msg =
+        'Pencatatan pelanggaran oleh Guru BK secara otomatis langsung melimpah ke Tahap 2 (Wali Kelas).';
+    }
+
+    if (msg) {
+      hintEl.textContent = msg;
+      hintEl.classList.remove('d-none');
+    } else {
+      hintEl.textContent = '';
+      hintEl.classList.add('d-none');
+    }
+  }
+
   function openNewViolationModal() {
     const clsEl = document.getElementById('nv-class');
     if (clsEl) {
@@ -9391,6 +9669,7 @@
     document.getElementById('nv-date').value = getTodayDate();
     document.getElementById('nv-criteria').value = '';
     document.getElementById('nv-desc').value = '';
+    syncNewViolationStageHint();
     bootstrap.Modal.getOrCreateInstance(document.getElementById('modalNewViolation')).show();
   }
 
@@ -9434,17 +9713,23 @@
     } else if (item.current_stage === 'WALI_KELAS') {
       const nextSeq = Number(item.walikelas_count || 0) + 1;
       nextStageLabel = 'Guru BK';
-      const delRef =
-        item.mapel_delegation_minute && item.mapel_delegation_minute.document_number
-          ? 'No. ' + item.mapel_delegation_minute.document_number
-          : 'tercatat';
+      const stage2Origin = item.direct_to_walikelas
+        ? item.direct_walikelas_source === 'KEPALA_MADRASAH'
+          ? 'pelimpahan otomatis dari Kepala Madrasah'
+          : item.direct_walikelas_source === 'GURU_BK'
+          ? 'pelimpahan otomatis dari Guru BK'
+          : 'pencatatan langsung Wali Kelas di kelas perwalian'
+        : 'pelimpahan resmi Guru Mapel ' +
+          (item.mapel_delegation_minute && item.mapel_delegation_minute.document_number
+            ? 'No. ' + item.mapel_delegation_minute.document_number
+            : 'tercatat');
       if (nextSeq >= 3) {
         forceMustEscalate = true;
         hintText =
-          'Penanganan ke-3 (maksimal) di tahap Wali Kelas (pelimpahan Guru Mapel ' + delRef + '): kasus otomatis dilimpahkan kepada Guru BK.';
+          'Penanganan ke-3 (maksimal) di tahap Wali Kelas (' + stage2Origin + '): kasus otomatis dilimpahkan kepada Guru BK.';
       } else {
         hintText =
-          'Penanganan ke-' + nextSeq + ' dari maksimal 3x di tahap Wali Kelas (pelimpahan resmi Guru Mapel ' + delRef + ').';
+          'Penanganan ke-' + nextSeq + ' dari maksimal 3x di tahap Wali Kelas (' + stage2Origin + ').';
       }
     } else if (item.current_stage === 'GURU_BK') {
       const nextSeq = Number(item.bk_count || 0) + 1;

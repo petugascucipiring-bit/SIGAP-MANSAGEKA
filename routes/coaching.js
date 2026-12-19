@@ -10,6 +10,7 @@ const {
   sendWordDocument,
   sendPdfDocument,
 } = require('../utils/exporter');
+const { resolveDirectWaliKelasSource } = require('../utils/accessScope');
 
 const VALID_SEVERITIES = ['RINGAN', 'SEDANG', 'BERAT'];
 const VALID_ASPECTS = ['SOSIAL', 'ORGANISASI', 'KERAJINAN', 'KETERTIBAN'];
@@ -90,10 +91,25 @@ async function resolveCoachingScope(db, user) {
 function isOwnedCoachingRecord(item, userId) {
   const uid = Number(userId);
   if (!Number.isInteger(uid) || uid <= 0 || !item) return false;
+  const inMinutes =
+    Array.isArray(item.minutes) &&
+    item.minutes.some((m) => Number(m.handler_id) === uid);
   return (
     Number(item.reported_by) === uid ||
     Number(item.stage1_owner_id) === uid ||
-    Number(item.recorded_by) === uid
+    Number(item.recorded_by) === uid ||
+    inMinutes
+  );
+}
+
+function isPureGuruMapelUser(user) {
+  const roles = Array.isArray(user && user.roles) ? user.roles : [];
+  return (
+    roles.includes('GURU_MAPEL') &&
+    !roles.includes('ADMIN') &&
+    !roles.includes('KEPALA_MADRASAH') &&
+    !roles.includes('WALI_KELAS') &&
+    !roles.includes('GURU_BK')
   );
 }
 
@@ -108,11 +124,11 @@ function filterByCoachingScope(list, scope, userId) {
 }
 
 /**
- * Resolves strict class scope for per-student tiered coaching history print/recap:
- * - ADMIN & KEPALA_MADRASAH: all classes.
- * - WALI_KELAS: strictly homeroom classes (classes where homeroom_teacher_id === user.id).
- * - GURU_BK: strictly assigned BK classes/grades (user.assigned_class_ids).
- * - Pure GURU_MAPEL: denied.
+ * Resolves strict scope for per-student tiered coaching history print/recap:
+ * - ADMIN & KEPALA_MADRASAH: all classes and students.
+ * - WALI_KELAS: all students in homeroom classes (homeroom_teacher_id === user.id).
+ * - GURU_BK: all students in assigned BK classes/grades (user.assigned_class_ids).
+ * - GURU_MAPEL: students they personally handled in violation cases (completed or escalated upwards).
  */
 async function resolveStudentCoachingHistoryScope(db, user) {
   const roles = Array.isArray(user && user.roles) ? user.roles : [];
@@ -123,19 +139,24 @@ async function resolveStudentCoachingHistoryScope(db, user) {
       classIds: null,
       homeroomIds: new Set(),
       bkIds: new Set(),
+      handledStudentIds: new Set(),
+      isMapelOnly: false,
       roleLabel: roles.includes('ADMIN') ? 'Administrator' : 'Kepala Madrasah',
     };
   }
 
   const isWali = roles.includes('WALI_KELAS');
   const isBk = roles.includes('GURU_BK');
-  if (!isWali && !isBk) {
+  const isMapel = roles.includes('GURU_MAPEL');
+  if (!isWali && !isBk && !isMapel) {
     return {
       allowed: false,
       all: false,
       classIds: new Set(),
       homeroomIds: new Set(),
       bkIds: new Set(),
+      handledStudentIds: new Set(),
+      isMapelOnly: false,
       roleLabel: '',
     };
   }
@@ -144,9 +165,14 @@ async function resolveStudentCoachingHistoryScope(db, user) {
   const classIds = new Set();
   const homeroomIds = new Set();
   const bkIds = new Set();
+  const handledStudentIds = new Set();
 
-  if (isWali && Number.isInteger(uid) && uid > 0) {
-    const classes = await db.listClasses();
+  const [classes, allCases] = await Promise.all([
+    isWali && Number.isInteger(uid) && uid > 0 ? db.listClasses() : Promise.resolve([]),
+    isMapel && Number.isInteger(uid) && uid > 0 ? db.listViolationCases({}) : Promise.resolve([]),
+  ]);
+
+  if (isWali) {
     classes.forEach((c) => {
       if (Number(c.homeroom_teacher_id) === uid) {
         const cid = Number(c.id);
@@ -168,25 +194,57 @@ async function resolveStudentCoachingHistoryScope(db, user) {
     });
   }
 
-  const roleLabel =
-    isWali && isBk
-      ? 'Wali Kelas & Guru BK'
-      : isWali
-      ? 'Wali Kelas'
-      : 'Guru Bimbingan Konseling (BK)';
+  if (isMapel) {
+    allCases.forEach((c) => {
+      if (isOwnedCoachingRecord(c, uid)) {
+        const sid = Number(c.student_id);
+        if (Number.isInteger(sid) && sid > 0) {
+          handledStudentIds.add(sid);
+        }
+      }
+    });
+  }
 
-  return { allowed: true, all: false, classIds, homeroomIds, bkIds, roleLabel };
+  const isMapelOnly = isMapel && !isWali && !isBk;
+  const labelParts = [];
+  if (isWali) labelParts.push('Wali Kelas');
+  if (isBk) labelParts.push('Guru BK');
+  if (isMapel) labelParts.push('Guru Mapel');
+  const roleLabel = labelParts.join(' & ');
+
+  return {
+    allowed: true,
+    all: false,
+    classIds,
+    homeroomIds,
+    bkIds,
+    handledStudentIds,
+    isMapelOnly,
+    roleLabel,
+  };
 }
 
 async function buildStudentCoachingHistoryReport(db, student, semester, scope, user) {
   const studentId = Number(student.id);
-  const [cases, positives, achievements, classes, settings] = await Promise.all([
+  const [rawCases, positives, achievements, classes, settings] = await Promise.all([
     db.listViolationCases({ studentId, semester }),
     db.listPositiveRecords({ studentId, semester }),
     db.listAchievements({ studentId, semester }),
     db.listClasses(),
     db.getSettings(),
   ]);
+
+  const cid = Number(student.class_id);
+  const hasFullClassAccess = Boolean(
+    scope.all ||
+      (scope.homeroomIds && scope.homeroomIds.has(cid)) ||
+      (scope.bkIds && scope.bkIds.has(cid))
+  );
+  // Untuk Guru Mapel (di luar kelas perwalian/BK), tampilkan hanya kasus siswa yang pernah ia tangani
+  // (baik yang sudah selesai maupun yang dilimpahkan ke atas beserta seluruh berita acaranya).
+  const cases = hasFullClassAccess
+    ? rawCases
+    : rawCases.filter((c) => isOwnedCoachingRecord(c, user && user.id));
 
   const classInfo = classes.find((c) => Number(c.id) === Number(student.class_id)) || {
     id: student.class_id,
@@ -223,7 +281,6 @@ async function buildStudentCoachingHistoryReport(db, student, semester, scope, u
     });
   });
 
-  const cid = Number(student.class_id);
   const roles = Array.isArray(user && user.roles) ? user.roles : [];
   let rightTitle = 'Petugas Pembinaan Siswa';
   if (scope.homeroomIds && scope.homeroomIds.has(cid)) {
@@ -234,6 +291,8 @@ async function buildStudentCoachingHistoryReport(db, student, semester, scope, u
     rightTitle = 'Kepala Madrasah';
   } else if (roles.includes('ADMIN')) {
     rightTitle = 'Administrator Madrasah';
+  } else if (roles.includes('GURU_MAPEL')) {
+    rightTitle = 'Guru Mata Pelajaran';
   }
 
   const today = new Date().toISOString().slice(0, 10);
@@ -341,6 +400,13 @@ function createCoachingRouter(db, authMiddleware) {
         }
         const student = await db.findStudentById(studentId);
         if (!student) return res.status(404).json({ error: 'Siswa tidak ditemukan.' });
+        const classes = await db.listClasses();
+        const studentClass = classes.find((c) => Number(c.id) === Number(student.class_id)) || null;
+        const userRoles = Array.isArray(req.user.roles) ? req.user.roles : [];
+        const homeroomId =
+          studentClass && studentClass.homeroom_teacher_id ? Number(studentClass.homeroom_teacher_id) : null;
+        const directSource = resolveDirectWaliKelasSource(userRoles, req.user.id, homeroomId);
+        const initialStage = directSource ? 'WALI_KELAS' : 'GURU_MAPEL';
         const catalogId = req.body.catalog_id ? Number(req.body.catalog_id) : null;
         const semester = parseSemesterParam(req.body.semester);
         const created = await db.createViolationCase({
@@ -351,11 +417,15 @@ function createCoachingRouter(db, authMiddleware) {
           description: req.body.description || '',
           occurred_on: req.body.occurred_on,
           semester,
-          initial_stage: 'GURU_MAPEL',
+          initial_stage: initialStage,
           reported_by: req.user.id,
         });
         if (!created) return res.status(404).json({ error: 'Siswa tidak ditemukan.' });
-        return res.status(201).json({ caseData: created });
+        return res.status(201).json({
+          caseData: created,
+          direct_to_walikelas: Boolean(directSource),
+          direct_walikelas_source: directSource,
+        });
       } catch (err) {
         return res.status(500).json({ error: 'Gagal mencatat pelanggaran siswa.' });
       }
@@ -440,7 +510,7 @@ function createCoachingRouter(db, authMiddleware) {
             });
           }
         } else if (stage === 'WALI_KELAS') {
-          if (!hasMapelDelegation) {
+          if (!hasMapelDelegation && !current.direct_to_walikelas) {
             return res.status(403).json({
               error: 'Wali Kelas belum dapat ikut menangani karena belum ada pelimpahan dari Guru Mapel.',
             });
@@ -457,7 +527,7 @@ function createCoachingRouter(db, authMiddleware) {
               });
             }
             return res.status(403).json({
-              error: 'Tahap 2 ini hanya dapat ditangani oleh Wali Kelas setelah pelimpahan dari Guru Mapel.',
+              error: 'Tahap 2 ini hanya dapat ditangani oleh Wali Kelas.',
             });
           }
           if (current.homeroom_teacher_id && Number(current.homeroom_teacher_id) !== Number(req.user.id)) {
@@ -682,7 +752,13 @@ function createCoachingRouter(db, authMiddleware) {
       if (!found || !found.caseData) {
         return res.status(404).json({ error: 'Berita acara tidak ditemukan.' });
       }
-      if (
+      if (isPureGuruMapelUser(req.user)) {
+        if (!isOwnedCoachingRecord(found.caseData, req.user.id)) {
+          return res.status(403).json({
+            error: 'Guru Mapel hanya dapat mencetak Berita Acara untuk siswa yang Anda tangani (baik selesai maupun yang dilimpahkan ke atas).',
+          });
+        }
+      } else if (
         !scope.all &&
         !scope.classIds.has(Number(found.caseData.class_id)) &&
         !isOwnedCoachingRecord(found.caseData, req.user.id)
@@ -936,7 +1012,10 @@ function createCoachingRouter(db, authMiddleware) {
       } else {
         const stage = req.query.stage ? String(req.query.stage).trim().toUpperCase() : undefined;
         const severity = req.query.severity ? String(req.query.severity).trim().toUpperCase() : undefined;
-        const list = filterByCoachingScope(await db.listViolationCases({ stage, severity, semester }), scope, req.user.id);
+        const rawCases = await db.listViolationCases({ stage, severity, semester });
+        const list = isPureGuruMapelUser(req.user)
+          ? rawCases.filter((c) => isOwnedCoachingRecord(c, req.user.id))
+          : filterByCoachingScope(rawCases, scope, req.user.id);
         title = 'REKAP KASUS PELANGGARAN & PEMBINAAN BERJENJANG';
         filenameBase = 'rekap-pelanggaran-berjenjang';
         columns = [
@@ -1004,7 +1083,8 @@ function createCoachingRouter(db, authMiddleware) {
     }
   });
 
-  // Rekapitulasi Riwayat Pembinaan Berjenjang Per Siswa (Khusus Wali Kelas di kelas perwalian & Guru BK di kelas/jenjang tugas BK)
+  // Rekapitulasi Riwayat Pembinaan Berjenjang Per Siswa
+  // - Wali Kelas: kelas perwalian; Guru BK: kelas/jenjang tugas BK; Guru Mapel: siswa yang pernah ia tangani (selesai / dilimpahkan ke atas)
   router.get('/coaching/student-history/:studentId', authMiddleware.requireAuth, async function (req, res) {
     try {
       const studentId = Number(req.params.studentId);
@@ -1014,21 +1094,26 @@ function createCoachingRouter(db, authMiddleware) {
       const scope = await resolveStudentCoachingHistoryScope(db, req.user);
       if (!scope.allowed) {
         return res.status(403).json({
-          error: 'Cetak rekapitulasi riwayat pembinaan berjenjang per siswa hanya tersedia untuk Wali Kelas (kelas perwalian), Guru BK (kelas/jenjang tugas BK), Kepala Madrasah, dan Administrator.',
+          error: 'Anda tidak memiliki akses untuk mencetak rekapitulasi riwayat pembinaan berjenjang siswa.',
         });
       }
       const student = await db.findStudentById(studentId);
       if (!student) {
         return res.status(404).json({ error: 'Data siswa tidak ditemukan.' });
       }
-      if (!scope.all && (!scope.classIds || !scope.classIds.has(Number(student.class_id)))) {
+      const canAccessStudent =
+        scope.all ||
+        (scope.classIds && scope.classIds.has(Number(student.class_id))) ||
+        (scope.handledStudentIds && scope.handledStudentIds.has(studentId));
+      if (!canAccessStudent) {
         const roles = Array.isArray(req.user.roles) ? req.user.roles : [];
-        const msg =
-          roles.includes('WALI_KELAS') && !roles.includes('GURU_BK')
-            ? 'Wali Kelas hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas perwaliannya.'
-            : roles.includes('GURU_BK') && !roles.includes('WALI_KELAS')
-            ? 'Guru BK hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas/jenjang yang ditugaskan.'
-            : 'Siswa tersebut tidak berada dalam kelas perwalian maupun kelas/jenjang tugas BK Anda.';
+        const msg = scope.isMapelOnly
+          ? 'Guru Mapel hanya dapat melihat dan mencetak riwayat pembinaan berjenjang pada siswa yang Anda tangani (baik penanganan selesai maupun yang dilimpahkan ke atas).'
+          : roles.includes('WALI_KELAS') && !roles.includes('GURU_BK') && !roles.includes('GURU_MAPEL')
+          ? 'Wali Kelas hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas perwaliannya.'
+          : roles.includes('GURU_BK') && !roles.includes('WALI_KELAS') && !roles.includes('GURU_MAPEL')
+          ? 'Guru BK hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas/jenjang yang ditugaskan.'
+          : 'Siswa tersebut tidak berada dalam kelas perwalian, tugas BK, maupun daftar siswa yang Anda tangani.';
         return res.status(403).json({ error: msg });
       }
 
@@ -1058,21 +1143,26 @@ function createCoachingRouter(db, authMiddleware) {
         const scope = await resolveStudentCoachingHistoryScope(db, req.user);
         if (!scope.allowed) {
           return res.status(403).json({
-            error: 'Ekspor rekapitulasi riwayat pembinaan berjenjang per siswa hanya tersedia untuk Wali Kelas, Guru BK, Kepala Madrasah, dan Administrator.',
+            error: 'Anda tidak memiliki akses untuk mengekspor rekapitulasi riwayat pembinaan berjenjang siswa.',
           });
         }
         const student = await db.findStudentById(studentId);
         if (!student) {
           return res.status(404).json({ error: 'Data siswa tidak ditemukan.' });
         }
-        if (!scope.all && (!scope.classIds || !scope.classIds.has(Number(student.class_id)))) {
+        const canAccessStudent =
+          scope.all ||
+          (scope.classIds && scope.classIds.has(Number(student.class_id))) ||
+          (scope.handledStudentIds && scope.handledStudentIds.has(studentId));
+        if (!canAccessStudent) {
           const roles = Array.isArray(req.user.roles) ? req.user.roles : [];
-          const msg =
-            roles.includes('WALI_KELAS') && !roles.includes('GURU_BK')
-              ? 'Wali Kelas hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas perwaliannya.'
-              : roles.includes('GURU_BK') && !roles.includes('WALI_KELAS')
-              ? 'Guru BK hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas/jenjang yang ditugaskan.'
-              : 'Siswa tersebut tidak berada dalam kelas perwalian maupun kelas/jenjang tugas BK Anda.';
+          const msg = scope.isMapelOnly
+            ? 'Guru Mapel hanya dapat mencetak riwayat pembinaan berjenjang pada siswa yang Anda tangani (baik penanganan selesai maupun yang dilimpahkan ke atas).'
+            : roles.includes('WALI_KELAS') && !roles.includes('GURU_BK') && !roles.includes('GURU_MAPEL')
+            ? 'Wali Kelas hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas perwaliannya.'
+            : roles.includes('GURU_BK') && !roles.includes('WALI_KELAS') && !roles.includes('GURU_MAPEL')
+            ? 'Guru BK hanya dapat mencetak rekapitulasi riwayat pembinaan berjenjang untuk siswa di kelas/jenjang yang ditugaskan.'
+            : 'Siswa tersebut tidak berada dalam kelas perwalian, tugas BK, maupun daftar siswa yang Anda tangani.';
           return res.status(403).json({ error: msg });
         }
 

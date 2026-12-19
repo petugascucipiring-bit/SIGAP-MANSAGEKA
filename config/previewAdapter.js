@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { getWibTodayDateString } = require('../utils/schedule');
+const { resolveDirectWaliKelasSource } = require('../utils/accessScope');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const STORE_FILE = path.join(DATA_DIR, 'preview-store-v2.json');
@@ -1099,7 +1100,19 @@ function createPreviewAdapter() {
       saveStore(store);
       return { savedCount: records.length, date: targetDate };
     },
-    async getAttendanceRecap({ scope, classId, allowedClassIds, assignmentId, periodType, date, month, semester, academicYear }) {
+    async getAttendanceRecap({
+      scope,
+      classId,
+      allowedClassIds,
+      allowedWaliClassIds,
+      restrictMapelToAssignmentIds,
+      assignmentId,
+      periodType,
+      date,
+      month,
+      semester,
+      academicYear,
+    }) {
       const store = loadStore();
       const clsMap = new Map(store.classes.map((c) => [c.id, c]));
       let allowedSet = null;
@@ -1107,6 +1120,34 @@ function createPreviewAdapter() {
         const cleanIds = allowedClassIds.map(Number).filter((n) => Number.isInteger(n) && n > 0);
         if (cleanIds.length === 0) return [];
         allowedSet = new Set(cleanIds);
+      }
+      const allowedWaliSet = Array.isArray(allowedWaliClassIds)
+        ? new Set(allowedWaliClassIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))
+        : null;
+      let mapelExemptSet = null;
+      let mapelAllowedSessionSet = null;
+      if (restrictMapelToAssignmentIds && typeof restrictMapelToAssignmentIds === 'object') {
+        mapelExemptSet = new Set(
+          (Array.isArray(restrictMapelToAssignmentIds.exemptClassIds)
+            ? restrictMapelToAssignmentIds.exemptClassIds
+            : []
+          )
+            .map(Number)
+            .filter((n) => Number.isInteger(n) && n > 0)
+        );
+        const cleanAssignSet = new Set(
+          (Array.isArray(restrictMapelToAssignmentIds.assignmentIds)
+            ? restrictMapelToAssignmentIds.assignmentIds
+            : []
+          )
+            .map(Number)
+            .filter((n) => Number.isInteger(n) && n > 0)
+        );
+        mapelAllowedSessionSet = new Set(
+          store.subject_sessions
+            .filter((ss) => cleanAssignSet.has(Number(ss.assignment_id)))
+            .map((ss) => Number(ss.id))
+        );
       }
       const students = store.students.filter(
         (s) =>
@@ -1132,6 +1173,21 @@ function createPreviewAdapter() {
           const recs = store.attendance_records.filter((a) => {
             if (a.student_id !== st.id) return false;
             if (scope && scope !== 'ALL' && a.attendance_scope !== scope) return false;
+            if (
+              allowedWaliSet &&
+              a.attendance_scope === 'WALI_KELAS' &&
+              !allowedWaliSet.has(Number(st.class_id))
+            ) {
+              return false;
+            }
+            if (
+              mapelAllowedSessionSet &&
+              a.attendance_scope === 'GURU_MAPEL' &&
+              !mapelExemptSet.has(Number(st.class_id)) &&
+              !mapelAllowedSessionSet.has(Number(a.session_id))
+            ) {
+              return false;
+            }
             if (allowedSessionIds && !allowedSessionIds.has(Number(a.session_id))) return false;
             if (periodType === 'HARIAN') return a.attendance_date === targetDate;
             if (periodType === 'BULANAN') return a.attendance_date.startsWith(monthPrefix);
@@ -1459,11 +1515,22 @@ function createPreviewAdapter() {
         const cls = clsMap.get(vc.class_id);
         const rep = vc.reported_by ? userMap.get(vc.reported_by) : null;
         const dec = vc.decided_by ? userMap.get(vc.decided_by) : null;
-        const homeroomUser = cls && cls.homeroom_teacher_id ? userMap.get(Number(cls.homeroom_teacher_id)) : null;
+        const homeroomId = cls && cls.homeroom_teacher_id ? Number(cls.homeroom_teacher_id) : null;
+        const homeroomUser = homeroomId ? userMap.get(homeroomId) : null;
         const minutesAsc = minutesByCaseAsc.get(vc.id) || [];
         const minutes = [...minutesAsc].reverse();
+        const hasAnyMapelMinute = minutesAsc.some((m) => m.stage === 'GURU_MAPEL');
+        const reporterRoles = rep && Array.isArray(rep.roles) ? rep.roles : [];
+        const directWaliSource =
+          vc.current_stage !== 'GURU_MAPEL' &&
+          Number(vc.mapel_count || 0) === 0 &&
+          !hasAnyMapelMinute &&
+          vc.reported_by
+            ? resolveDirectWaliKelasSource(reporterRoles, vc.reported_by, homeroomId)
+            : null;
+        const directToWaliKelas = Boolean(directWaliSource);
         const stage1WithHandler = minutesAsc.find((m) => m.stage === 'GURU_MAPEL' && m.handler_id);
-        const stage1OwnerId = resolveStage1OwnerId(vc, minutesAsc);
+        const stage1OwnerId = directToWaliKelas ? null : resolveStage1OwnerId(vc, minutesAsc);
         const stage1OwnerUser = stage1OwnerId ? userMap.get(stage1OwnerId) : null;
         const stage1OwnerName = stage1OwnerUser
           ? stage1OwnerUser.full_name
@@ -1481,7 +1548,7 @@ function createPreviewAdapter() {
           parent_name: st ? st.parent_name : '-',
           parent_phone: st ? st.parent_phone : '-',
           class_name: cls ? cls.name : '-',
-          homeroom_teacher_id: cls && cls.homeroom_teacher_id ? Number(cls.homeroom_teacher_id) : null,
+          homeroom_teacher_id: homeroomId,
           homeroom_teacher_name: homeroomUser ? homeroomUser.full_name : null,
           reporter_name: rep ? rep.full_name : 'Guru / Sistem',
           stage1_owner_id: stage1OwnerId,
@@ -1489,6 +1556,8 @@ function createPreviewAdapter() {
           decider_name: dec ? dec.full_name : null,
           student_mapel_active_count: activeMapelByStudentOwner.get(ownerKey) || Number(vc.mapel_count || 0),
           delegated_from_mapel: Boolean(mapelDelMin),
+          direct_to_walikelas: directToWaliKelas,
+          direct_walikelas_source: directWaliSource,
           delegated_from_walikelas: Boolean(waliDelMin),
           delegated_from_bk: Boolean(bkDelMin),
           mapel_delegation_minute: mapelDelMin
@@ -1628,7 +1697,19 @@ function createPreviewAdapter() {
           escalatedTo = 'WALI_KELAS';
         }
       } else if (stage === 'WALI_KELAS') {
-        if (!caseMinutes.some((m) => m.stage === 'GURU_MAPEL' && m.escalated_to === 'WALI_KELAS')) {
+        const hasMapelDelegation = caseMinutes.some(
+          (m) => m.stage === 'GURU_MAPEL' && m.escalated_to === 'WALI_KELAS'
+        );
+        const hasAnyMapelMinute = caseMinutes.some((m) => m.stage === 'GURU_MAPEL');
+        const repUser = vc.reported_by ? store.users.find((u) => Number(u.id) === Number(vc.reported_by)) : null;
+        const repRoles = repUser && Array.isArray(repUser.roles) ? repUser.roles : [];
+        const homeroomId = cls && cls.homeroom_teacher_id ? Number(cls.homeroom_teacher_id) : null;
+        const isDirectToWaliKelas =
+          !hasAnyMapelMinute &&
+          Number(vc.mapel_count || 0) === 0 &&
+          Boolean(vc.reported_by) &&
+          Boolean(resolveDirectWaliKelasSource(repRoles, vc.reported_by, homeroomId));
+        if (!hasMapelDelegation && !isDirectToWaliKelas) {
           const err = new Error('Wali Kelas belum dapat menangani karena belum ada pelimpahan dari Guru Mapel.');
           err.statusCode = 403;
           throw err;

@@ -10,6 +10,7 @@ const {
 const {
   resolveUserClassScope,
   evaluateSubjectGradeReadAccess,
+  evaluateClassGradeRecapAccess,
 } = require('../utils/accessScope');
 
 const KKM_SCORE = 75;
@@ -358,9 +359,10 @@ function createGradesRouter(db, authMiddleware) {
         if (!cls) {
           return res.status(404).json({ error: 'Kelas tidak ditemukan.' });
         }
-        if (!userScope.all && !userScope.classIds.has(classId)) {
+        const recapCheck = evaluateClassGradeRecapAccess(userScope, req.user, classId);
+        if (!recapCheck.allowed) {
           return res.status(403).json({
-            error: 'Anda hanya dapat melihat rekap nilai lintas mapel untuk kelas yang Anda ajar/ampu.',
+            error: recapCheck.reason,
           });
         }
         const data = await db.getGradeClassRecap({
@@ -508,9 +510,10 @@ function createGradesRouter(db, authMiddleware) {
           !userRoles.includes('WALI_KELAS');
 
         if (mode === 'class-recap') {
-          if (!userScope.all && !userScope.classIds.has(classId)) {
+          const recapCheck = evaluateClassGradeRecapAccess(userScope, req.user, classId);
+          if (!recapCheck.allowed) {
             return res.status(403).json({
-              error: 'Anda hanya dapat mengekspor rekap nilai lintas mapel untuk kelas yang Anda ajar/ampu.',
+              error: recapCheck.reason,
             });
           }
         } else if (isPureBkExporter) {
